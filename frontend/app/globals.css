@@ -1155,6 +1155,10 @@ button.danger { background: #fff4f3; color: #9b2c22; border-color: #f1c4bf; }
 .auto-flow small { color: var(--muted); font-size: 12px; }
 .auto-gauge { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: #e2ebed; overflow: hidden; }
 .auto-gauge span { display: block; height: 100%; background: var(--teal); border-radius: 3px; transition: width .8s ease; }
+.auto-runs { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: .86rem; }
+.auto-runs th, .auto-runs td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.auto-runs th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.auto-runs td:first-child { white-space: nowrap; }
 .auto-settings { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
 .auto-badge { display: inline-block; margin-right: 6px; padding: 2px 7px; border-radius: 5px; background: #e1f1ee; color: #1f6d62; font-size: 11px; font-weight: 700; vertical-align: middle; }
 .pipeline-demo-wrap summary { cursor: pointer; color: var(--teal); margin: 8px 0; }

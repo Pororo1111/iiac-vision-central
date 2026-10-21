@@ -63,20 +63,11 @@ public interface PipelineMapper {
   @Update("UPDATE pipelines SET stage='CANCELLED',message='관리자가 취소했습니다.',updated_at=now() WHERE id=#{id}::uuid AND stage IN ('COLLECTING','LABELING','DATASET')")
   int cancel(String id);
 
-  @Select("SELECT enabled,run_at,min_samples,epochs,base_policy,last_run_date,last_result,updated_at FROM auto_pipeline_settings WHERE id=1")
-  AutoSettings autoSettings();
-  @Select("SELECT enabled,run_at,min_samples,epochs,base_policy,last_run_date,last_result,updated_at FROM auto_pipeline_settings WHERE id=1 FOR UPDATE")
-  AutoSettings lockAutoSettings();
-  @Update("UPDATE auto_pipeline_settings SET enabled=#{enabled},run_at=#{runAt}::time,min_samples=#{minSamples},epochs=#{epochs},base_policy=#{basePolicy},updated_at=now() WHERE id=1")
-  void updateAutoSettings(boolean enabled,String runAt,int minSamples,int epochs,String basePolicy);
-  @Update("UPDATE auto_pipeline_settings SET last_run_date=#{date},last_result=#{result} WHERE id=1") void autoRan(java.time.LocalDate date,String result);
   // 삭제: 학습 작업 → 실행 → 파이프라인 순서로 지운다. 실행의 스냅샷이 사라지면 그 이미지는 다시 '학습에 안 쓴 이미지'가 된다.
   @Delete("DELETE FROM training_tasks WHERE run_id=#{run}::uuid") void deleteTasks(String run);
   @Delete("DELETE FROM training_runs WHERE id=#{run}::uuid") void deleteRun(String run);
   @Delete("DELETE FROM pipelines WHERE id=#{id}::uuid") int delete(String id);
   @Select("SELECT count(*) FROM training_tasks WHERE run_id=#{run}::uuid AND status IN ('QUEUED','RUNNING')") int activeTasks(String run);
-  @Select("SELECT id::text FROM pipelines WHERE source_kind='AUTO' ORDER BY created_at DESC,id LIMIT 1") String latestAuto();
-  @Select("SELECT count(*) FROM labeling_jobs WHERE status IN ('QUEUED','RUNNING')") long labelingQueued();
 
   /** 이름이 없는 파이프라인 하나를 5분간 임대한다. 학습 실행을 만들기 전에 이름을 먼저 정한다. */
   @Select(value="""

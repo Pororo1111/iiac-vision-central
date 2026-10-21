@@ -97,10 +97,11 @@ public class FpMemoryService {
 
   public record Seed(@NotBlank @Size(max=200) String origin,@NotBlank @Pattern(regexp="hard_hat|safety_vest") String cls,
       @NotBlank @Pattern(regexp="real|false") String label,@NotNull List<Double> box,@Size(max=200) String note,
-      @NotNull @Size(min=DIM,max=DIM) List<Double> vector,@NotBlank @Size(max=64) String model,@NotBlank @Size(max=3_000_000) String crop) {}
+      @NotNull @Size(min=DIM,max=DIM) List<Double> vector,@NotBlank @Size(max=64) String model,@NotBlank @Size(max=3_000_000) String crop,
+      @Pattern(regexp="CLAUDE|GEMMA") String source) {}
   public record Saved(String id) {}
   public Saved seed(Seed body) {
-    String id=db.upsertClaude(body.origin(),body.cls(),body.label(),box(body.box()),body.note(),vector(body.vector()),body.model());
+    String id=db.upsertSeed(body.source()==null?"CLAUDE":body.source(),body.origin(),body.cls(),body.label(),box(body.box()),body.note(),vector(body.vector()),body.model());
     writeCrop(id,body.crop());
     return new Saved(id);
   }

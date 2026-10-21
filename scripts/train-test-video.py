@@ -725,6 +725,15 @@ def evaluate(run: Path, device: str) -> None:
                                                   project=str(run / "evaluation"), name="new-classes", plots=False)
         result["newClasses"] = {"split": "val", "classes": {CLASSES[int(c)]: {"mAP50": float(metrics.box.ap50[i]), "mAP50_95": float(metrics.box.ap[i])}
                                                          for i, c in enumerate(metrics.box.ap_class_index) if int(c) >= known}}
+    # Claude가 판별한 오탐·정탐 사례(scripts/fp_eval.py): 예전 오탐을 이제 안 잡는지·실제 보호구는 계속 잡는지 개수. 배포 판정에는 쓰지 않는다.
+    try:
+        from fp_eval import evaluate as fp_cases
+        train_names = {path.name for path in (run / "combined-dataset/images/train").iterdir()}
+        cases = fp_cases({"baseline": reference, "candidate": Path(model_data["weights"])}, device, train_names)
+        if cases:
+            result["fpCases"] = cases
+    except Exception as exc:  # 참고값이라 실패해도 평가를 멈추지 않는다.
+        result["fpCases"] = {"error": str(exc)[:200]}
     save(run / "evaluation.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

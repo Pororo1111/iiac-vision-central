@@ -20,7 +20,7 @@ type Eta = { done: number; remaining: number | null };
 type Step = { step: string; current: number; total: number };
 type Cell = { status: "pending" | "running" | "success" | "failed" | "unstable" | "skipped"; text: string };
 
-const sourceName = { IOT: "IoT 장치 수집", UPLOAD: "직접 올리기", EXISTING: "기존 수집 이미지", ROBOFLOW: "로보플로우 데이터셋", AUTO: "자동 · IoT 이미지" };
+const sourceName = { IOT: "IoT 장치 수집", UPLOAD: "직접 올리기", EXISTING: "기존 수집 이미지", ROBOFLOW: "로보플로우 데이터셋", AUTO: "자동" };
 const deployName: Record<string, string> = { PENDING: "배포 대기", DOWNLOADING: "내려받는 중", VALIDATING: "검증 중", APPLYING: "적용 중", APPLIED: "적용 완료", FAILED: "배포 실패", ROLLED_BACK: "되돌림", CANCELED: "배포 취소" };
 const cancelableDeploy = ["PENDING", "DOWNLOADING", "VALIDATING"];
 const parse = (value: string | null | undefined) => { try { return value ? JSON.parse(value) : {}; } catch { return {}; } };
@@ -31,6 +31,17 @@ const reference = (name: string, value?: Reference) =>
   typeof value?.deltaMap50_95 === "number" ? ` · ${name} ${value.images}장 Δ ${value.deltaMap50_95 >= 0 ? "+" : ""}${value.deltaMap50_95.toFixed(3)}` : "";
 /** 현장·외부 test 참고 점수. 배포 판정에는 쓰지 않는다. */
 const site = (evaluation: { site?: Reference; external?: Reference }) => reference("현장", evaluation.site) + reference("외부", evaluation.external);
+type FpCount = { falseCleared: number; realFound: number };
+type FpCases = { cases?: { all: { false: number; real: number }; heldOut: { false: number; real: number } }; models?: { baseline: { all: FpCount; heldOut: FpCount }; candidate: { all: FpCount; heldOut: FpCount } } };
+/** 판별한 오탐 사례(scripts/fp_eval.py): 예전 오탐을 안 잡은 수·실제 보호구를 잡은 수. 베이스→후보 / 사례 수. */
+const fpText = (evaluation: { fpCases?: FpCases }) => {
+  const f = evaluation.fpCases;
+  if (!f?.cases || !f.models) return "";
+  const { baseline: b, candidate: c } = f.models;
+  return ` · 오탐 해결 ${b.all.falseCleared}→${c.all.falseCleared}/${f.cases.all.false} · 정탐 검출 ${b.all.realFound}→${c.all.realFound}/${f.cases.all.real}`
+    + (f.cases.heldOut.false + f.cases.heldOut.real ? ` (학습 미사용 오탐 ${b.heldOut.falseCleared}→${c.heldOut.falseCleared}/${f.cases.heldOut.false} · 정탐 ${b.heldOut.realFound}→${c.heldOut.realFound}/${f.cases.heldOut.real})` : "");
+};
+const refs = (evaluation: { site?: Reference; external?: Reference; fpCases?: FpCases }) => site(evaluation) + fpText(evaluation);
 
 /** 파이프라인·학습 실행 상태를 다섯 단계 칸으로 바꾼다. */
 export function cells(view: View, eta?: Eta, step?: Step): Cell[] {
@@ -38,11 +49,12 @@ export function cells(view: View, eta?: Eta, step?: Step): Cell[] {
   const summary = parse(run?.summary);
   const options = parse(p.options);
   const externalCount = parse(p.external).length ?? 0;
-  const collect: Cell = { status: "success", text: p.sourceKind === "AUTO" ? `IoT 새 이미지 ${p.sampleCount}장` : p.sourceKind === "EXISTING" ? "기존 이미지" : p.sourceKind === "ROBOFLOW" ? `로보플로우 ${externalCount}개` : `${p.sampleCount}장${externalCount ? ` + 로보플로우 ${externalCount}개` : ""}` };
+  // 2026-10-21 이전 AUTO는 수집 이미지(초안 라벨), 이후 AUTO는 자동 판별(Gemma·Claude)한 로컬 보강 데이터셋 전체로 학습한다.
+  const collect: Cell = { status: "success", text: p.sourceKind === "AUTO" ? (p.sampleCount ? `IoT 새 이미지 ${p.sampleCount}장` : `자동 판별 보강 ${externalCount}개`) : p.sourceKind === "EXISTING" ? "기존 이미지" : p.sourceKind === "ROBOFLOW" ? `로보플로우 ${externalCount}개` : `${p.sampleCount}장${externalCount ? ` + 로보플로우 ${externalCount}개` : ""}` };
   // 로보플로우 데이터셋은 빠진 클래스 채움·안전모 박스 맞춤을 라벨링 단계에서 한다.
   const corrected = Object.values((summary.externalLabel ?? {}) as Record<string, { included: number; excluded: number }>);
   const correction = corrected.length ? `외부 보정 ${corrected.reduce((a, b) => a + b.included, 0).toLocaleString()}장 · 제외 ${corrected.reduce((a, b) => a + b.excluded, 0).toLocaleString()}장` : "";
-  const siteLabel = p.sourceKind === "AUTO" ? "수신 즉시 Gemma 완료" : p.sourceKind === "EXISTING" || p.sourceKind === "ROBOFLOW" ? "" : `${p.labeledCount}/${p.sampleCount}장`;
+  const siteLabel = p.sourceKind === "AUTO" ? (p.sampleCount ? "수신 즉시 Gemma 완료" : "오탐 의심 사진 자동 판별") : p.sourceKind === "EXISTING" || p.sourceKind === "ROBOFLOW" ? "" : `${p.labeledCount}/${p.sampleCount}장`;
   const labelText = [siteLabel, correction].filter(Boolean).join(" · ");
   const label: Cell = labelText ? { status: "success", text: labelText } : externalCount ? { status: "pending", text: "보정 대기" } : { status: "skipped", text: "건너뜀" };
   const pending = (text = "대기"): Cell => ({ status: "pending", text });
@@ -73,12 +85,12 @@ export function cells(view: View, eta?: Eta, step?: Step): Cell[] {
   if (run.state === "TRAINED" || run.state === "EVALUATING") return [collect, label, dataset, { status: "running", text: "평가 중" }, pending()];
   const evaluation = summary.evaluation ?? {};
   const delta = typeof evaluation.deltaMap50_95 === "number" ? `Δ mAP ${evaluation.deltaMap50_95 >= 0 ? "+" : ""}${evaluation.deltaMap50_95.toFixed(4)}` : "";
-  if (!release) return [collect, label, dataset, { status: "unstable", text: `평가 미달 ${delta}${site(evaluation)}` }, { status: "skipped", text: "배포 불가" }];
+  if (!release) return [collect, label, dataset, { status: "unstable", text: `평가 미달 ${delta}${refs(evaluation)}` }, { status: "skipped", text: "배포 불가" }];
   const latest = deployments[0];
   const deploy: Cell = !latest ? { status: "pending", text: "배포 가능" }
     : { status: latest.status === "APPLIED" ? "success" : ["FAILED", "ROLLED_BACK", "CANCELED"].includes(latest.status) ? "failed" : "running", text: `${latest.deviceId} · ${deployName[latest.status] ?? latest.status}` };
-  if (summary.releaseOverride) return [collect, label, dataset, { status: "unstable", text: `평가 미달 · 관리자 허용 ${delta}${site(evaluation)}` }, deploy];
-  return [collect, label, dataset, { status: "success", text: `통과 ${delta}${site(evaluation)}` }, deploy];
+  if (summary.releaseOverride) return [collect, label, dataset, { status: "unstable", text: `평가 미달 · 관리자 허용 ${delta}${refs(evaluation)}` }, deploy];
+  return [collect, label, dataset, { status: "success", text: `통과 ${delta}${refs(evaluation)}` }, deploy];
 }
 
 export default function PipelinesPage() {
@@ -218,7 +230,7 @@ export default function PipelinesPage() {
   return <div className="app-shell control-shell">
     <SideNav active="ai-training" />
     <main className="training-main control-room">
-      <header className="collection-heading pipeline-heading"><div><p className="eyebrow">AI 학습</p><h1>학습 파이프라인</h1><p className="muted">IoT 이미지는 자동 파이프라인이 매일 학습합니다. 업로드·로보플로우 데이터로 따로 학습하려면 새로운 파이프라인을 만드세요.</p></div>
+      <header className="collection-heading pipeline-heading"><div><p className="eyebrow">AI 학습</p><h1>학습 파이프라인</h1><p className="muted">자동 파이프라인이 매일 오탐 의심 사진을 Gemma로 판별해 보강 데이터셋을 쌓고 학습합니다. 업로드·로보플로우 데이터로 따로 학습하려면 새로운 파이프라인을 만드세요.</p></div>
         <Link className="primary pipeline-new" href="/ai-training/new">+ 새로운 파이프라인</Link></header>
       {error && <p className="training-error" role="alert">{error}</p>}{message && <p className="training-success" role="status">{message}</p>}
       <AutoPipeline onStarted={() => void refresh().catch(fail)} />
@@ -254,7 +266,7 @@ export default function PipelinesPage() {
             </article>;
           })}</div>
           </>}
-        <p className="muted">평가 기준: 후보의 mAP50–95가 비교 모델 이상이어야 배포할 수 있습니다. 배포는 장치 정책(고정·자동)을 따르며 IoT가 heartbeat로 받아 적용합니다.</p>
+        <p className="muted">평가 기준: 후보의 mAP50–95가 비교 모델 이상이어야 배포할 수 있습니다. 오탐 해결·정탐 검출은 Claude(10/07~10/14)·자동 판별(10/21~)한 예전 오탐·실제 보호구 사례(조끼 0.4·안전모 0.8 기준)를 베이스→후보로 센 참고값이며 배포 판정에는 쓰지 않습니다. 배포는 장치 정책(고정·자동)을 따르며 IoT가 heartbeat로 받아 적용합니다.</p>
       </section>
       <p className="muted pipeline-links">세부 화면: <Link href="/ai-training/collect">수집 이미지</Link> · <Link href="/ai-training/label">자동 라벨링 결과</Link> · <Link href="/ai-training/train">학습 실행 이력</Link> · <Link href="/ai-training/deploy">배포 이력</Link></p>
       {deploying && <div className="camera-backdrop" role="dialog" aria-modal="true" aria-label="모델 배포">

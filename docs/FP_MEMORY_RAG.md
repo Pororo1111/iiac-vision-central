@@ -10,13 +10,14 @@
 |---|---|---|
 | 사례 저장 | 중앙(Spring Boot·PostgreSQL) | `fp_memory`(V37): 클래스·판단(real·false)·출처(CLAUDE·ADMIN)·512차원 `vector`·확대 사진. pgvector 0.8.7, HNSW 코사인 색인 |
 | 기본 사례 | `scripts/seed-fp-memory.py` | Claude가 10/07·10/08 웹캠 사진을 직접 판별한 88건(안전모 오탐 13·조끼 오탐 52·조끼 정탐 23) |
+| 자동 사례(2026-10-21, V40) | `ai-worker/auto_fp.py` | 자동 파이프라인이 매일 18:00 판별한 오탐 의심 사진의 R·F 박스. 기본 Gemma 판별은 출처 GEMMA(origin `auto-gemma/{오탐 확인 id}#{번호}`)로, 유사 사례 예시로만 쓰고 기억만으로 바로 결정하는 근거에서는 뺀다(Gemma 오판이 스스로 굳지 않게). 기억 사례만으로 결정한 박스는 넣지 않는다. Claude 판별(설정)은 출처 CLAUDE |
 | 관리자 사례 | 오탐 확인 창 → 승인 | 승인 순간 보호구 박스마다 기억 행 생성(뺀 박스 false, 남긴 박스 real), observer가 다음 반복에서 임베딩 |
 | 임베딩 | `ai-worker/fp_memory.py` | open_clip ViT-B-16(laion2b_s34b_b88k). Gemma가 보는 확대 영역과 같은 영역 |
 | 검색 | 중앙 `POST /internal/ai/fp-memory/search` | 같은 클래스에서 정탐·오탐 판단마다 가장 비슷한 사례를 따로 찾는다(한쪽 사례가 많아도 반대 사례가 빠지지 않게) |
 | 판정 | `ai-worker/fp_check.py` `fp-v5` | ① 정탐·오탐 최고 유사도 차이 0.03 이상 → 사람 판단을 따름(Gemma 호출 없음) ② 애매하면 비슷한 사례 사진을 예시로 붙여 Gemma 판정(RAG) ③ 기억이 없으면 고정 예시 |
 | 화면 | `/video-search` 오탐 확인 | 판정 근거(판단 기억·Gemma+유사 사례·Gemma), 근거 사례 사진·유사도, 승인 시 기억 추가 안내 |
 
-기억 판정만으로는 데이터셋에 넣지 않는다. 학습 데이터(`local:admin-fp`)는 지금처럼 관리자 승인으로만 쌓인다.
+학습 데이터는 관리자 승인(`local:admin-fp`)과 자동 파이프라인 판별(`local:auto-fp-YYYYMMDD`, 2026-10-21, 기본 Gemma)로 쌓인다. 자동 파이프라인은 오탐 확인과 같은 판정(기억·유사 사례·Gemma 재확인)을 쓰므로, 여기서 정한 기억 결정 규칙이 학습 데이터 품질에도 직접 영향을 준다.
 
 ## 성과 측정
 

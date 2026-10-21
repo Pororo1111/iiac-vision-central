@@ -37,11 +37,33 @@ public final class PipelineModels {
   public record NameResult(@NotBlank @Size(max=60) String name) {}
   public record Member(String id,String status,boolean busy) {}
   public record AutoSettings(boolean enabled,java.time.LocalTime runAt,int minSamples,int epochs,String basePolicy,
-      java.time.LocalDate lastRunDate,String lastResult,OffsetDateTime updatedAt) {}
+      java.time.LocalDate lastRunDate,String lastResult,OffsetDateTime updatedAt,OffsetDateTime since,OffsetDateTime requestedAt,String judge) {}
+  /** minSamples: AUTO 학습을 시작할 최소 판별 사진 수(지난 학습 이후 누적). basePolicy DEPLOYED는 장치에 적용된 모델에서 이어학습한다. */
   public record AutoUpdate(boolean enabled,@NotNull @Pattern(regexp="([01]\\d|2[0-3]):[0-5]\\d") String runAt,
-      @Min(1) @Max(1000) int minSamples,@Min(1) @Max(100) int epochs,@NotNull @Pattern(regexp="LATEST|DEFAULT") String basePolicy) {}
-  /** 자동 파이프라인 화면용 상태. */
-  public record AutoStatus(AutoSettings settings,int pending,long labelingQueued,long discardedToday,int devices,int onlineDevices,
-      OffsetDateTime nextRunAt,String latestPipelineId) {}
+      @Min(1) @Max(1000) int minSamples,@Min(1) @Max(100) int epochs,@NotNull @Pattern(regexp="LATEST|DEFAULT|DEPLOYED") String basePolicy,
+      @Pattern(regexp="GEMMA|CLAUDE") String judge) {}
+  /** 자동 파이프라인 하루 실행 기록(V39). */
+  public record AutoRun(String id,String status,String triggerKind,OffsetDateTime since,OffsetDateTime until,String modelId,Integer photos,
+      Integer judged,Integer excluded,Integer falseBoxes,Integer realBoxes,Integer memoryAdded,String externalId,String pipelineId,
+      String message,OffsetDateTime startedAt,OffsetDateTime finishedAt,String judge) {}
+  /** 자동 파이프라인 화면용 상태. pendingPhotos는 다음 실행이 판별할 오탐 의심 사진, untrainedPhotos는 판별했지만 아직 학습에 안 쓴 사진 수. */
+  public record AutoStatus(AutoSettings settings,int pendingPhotos,int untrainedPhotos,AutoRun running,List<AutoRun> runs,
+      OffsetDateTime nextRunAt,String latestPipelineId,String deployedModelId,String deployedModelName,int localDatasets) {}
+  /**
+   * 판별 작업에 넘기는 오탐 의심 사진. path는 원본 사진(오버레이 없음) 로컬 경로, objects는 장치가 보낸 그 프레임 객체,
+   * gemmaVerdicts는 오탐 확인(observer)이 이미 낸 박스별 Gemma 판정 JSON(아직이면 null).
+   */
+  public record AutoItem(String id,String batchId,OffsetDateTime capturedAt,String deviceId,String cameraId,String reviewStatus,
+      String path,int width,int height,List<FpCheckService.Obj> objects,String gemmaVerdicts) {}
+  /** judge: GEMMA(기본) 또는 CLAUDE. */
+  public record AutoJob(String runId,String triggerKind,OffsetDateTime since,OffsetDateTime until,String modelId,String judge,List<AutoItem> items) {}
+  /** verdicts: 자동 판별 JSON(판별자, 박스별 real·false·unsure, 사진 제외 여부). */
+  public record AutoVerdict(@NotNull UUID fpCheckId,@NotBlank @Size(max=20000) String verdicts) {}
+  public record AutoDataset(@NotBlank @Pattern(regexp="auto-fp-\\d{8}(-\\d{1,2})?") String name,@NotBlank @Size(max=500) String yamlPath,
+      @NotNull @Size(min=1,max=20) List<@NotBlank @Pattern(regexp="[a-z_]{1,32}") String> classes,@NotBlank @Size(max=2000) String counts) {}
+  public record AutoFinish(@NotBlank @Pattern(regexp="DONE|SKIPPED|FAILED") String status,@Min(0) Integer photos,@Min(0) Integer judged,
+      @Min(0) Integer excluded,@Min(0) Integer falseBoxes,@Min(0) Integer realBoxes,@Min(0) Integer memoryAdded,
+      @NotBlank @Size(max=500) String message,@Size(max=20000) String detail,@Valid AutoDataset dataset,
+      @Size(max=2000) List<@NotNull @Valid AutoVerdict> verdicts) {}
   public record View(Pipeline pipeline,TrainingModels.RunView run,DeploymentMapper.Model release,List<DeploymentMapper.Deployment> deployments) {}
 }

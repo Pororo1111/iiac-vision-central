@@ -93,7 +93,7 @@ def references(cls):
     return text, [encoded(Image.open(REFERENCES / r['file']).convert('RGB')) for r in items]
 
 
-SOURCE = {'ADMIN': '관리자', 'CLAUDE': 'Claude'}
+SOURCE = {'ADMIN': '관리자', 'CLAUDE': 'Claude', 'GEMMA': 'Gemma 자동 판별'}
 LABEL = {'real': '정탐', 'false': '오탐'}
 
 

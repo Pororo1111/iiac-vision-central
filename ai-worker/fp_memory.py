@@ -57,9 +57,15 @@ def search(cls, vector, k=4):
 
 
 def decide(matches):
-    """(label, best, opposite) 또는 None. best는 따른 사례, opposite는 반대 판단 사례 중 가장 비슷한 것(없으면 None)."""
+    """(label, best, opposite) 또는 None. best는 따른 사례, opposite는 반대 판단 사례 중 가장 비슷한 것(없으면 None).
+
+    Gemma가 자동 판별한 사례(GEMMA)는 바로 결정하는 근거로 쓰지 않는다(유사 사례 예시로만 쓴다). Gemma 오판이 기억을 거쳐
+    스스로 굳어지지 않게 하기 위해서다.
+    """
     best = {}
     for m in matches:
+        if m.get('source') == 'GEMMA':
+            continue
         if m['label'] not in best or m['similarity'] > best[m['label']]['similarity']:
             best[m['label']] = m
     if len(best) == 2:

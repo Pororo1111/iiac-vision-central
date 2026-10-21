@@ -27,6 +27,7 @@
 | Java 21 / Spring Boot 4.0.8 | 인증·입력 검증·업무 규칙·작업 큐·영상 접근 권한 | `backend/` |
 | MyBatis 4.0.1 / PostgreSQL 17 | SQL 매핑, 메타데이터·이벤트·AI 결과·학습·배포 저장 | Mapper와 Flyway V1~V10 |
 | 호스트 Python 워커 | 작업 임대·이미지 조회·Ollama 호출·결과 반환 | `ai-worker/worker.py` |
+| 자동 파이프라인 판별 작업 | 매일 18:00(KST) 오탐 의심 사진을 박스별 판별(기본 Gemma `fp-v5`, 설정으로 Claude 헤드리스)해 날짜별 보강 데이터셋·오탐 판단 기억을 만들고 결과를 중앙에 알림(2026-10-21, V39·V40) | `ai-worker/auto_fp.py`(dev.py `autofp`) |
 | Ollama / `gemma4:12b` | 이미지 설명·분류 태그 생성 | 호스트 `127.0.0.1:11434` |
 | MediaMTX 1.21.1 | IoT RTMP 수신·브라우저 WebRTC 전달 | `media/mediamtx.yml` |
 | Tailscale Serve | 사설망 HTTPS 진입·TLS 종료 | 중앙 9443·9444 |

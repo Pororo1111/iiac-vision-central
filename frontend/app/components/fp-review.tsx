@@ -6,7 +6,7 @@ import { api, ApiError, csrfJson } from "../../lib/api";
  * 오탐 확인(V33·V34): 오탐·애매로 본 보호구 박스가 있는 원본 사진. 관리자가 박스별로 정해 승인하면 데이터셋에 쌓이고,
  * 그 판단은 오탐 판단 기억(V37)이 되어 다음 확인 때 비슷한 박스의 판정 근거로 쓰인다.
  */
-export type MemoryMatch = { id: string; source: "CLAUDE" | "ADMIN"; label: "real" | "false"; similarity: number; opposite: number | null };
+export type MemoryMatch = { id: string; source: "CLAUDE" | "ADMIN" | "GEMMA"; label: "real" | "false"; similarity: number; opposite: number | null };
 export type Verdict = {
   index: number; cls: string; score: number; box: number[]; verdict: "real" | "false" | "unsure"; seen: string; reason: string;
   method?: "gemma" | "memory" | "rag"; match?: MemoryMatch;
@@ -17,7 +17,7 @@ export type ReviewItem = {
     deviceId: string;
     cameraId: string;
     capturedAt: string;
-    reviewStatus: "NOT_NEEDED" | "PENDING" | "APPROVED" | "REJECTED" | null;
+    reviewStatus: "NOT_NEEDED" | "PENDING" | "APPROVED" | "REJECTED" | "AUTO" | null;
     verdicts: string | null;
     falseCount: number | null;
     unsureCount: number | null;
@@ -33,8 +33,8 @@ export const clsNames: Record<string, string> = { hard_hat: "안전모", safety_
 const verdictNames = { real: "정탐", false: "오탐", unsure: "애매" };
 // memory: 사람이 판단한 비슷한 사례로 바로 결정(Gemma 호출 없음), rag: 비슷한 사례를 예시로 붙여 Gemma 판정, gemma: 고정 예시
 const methodNames = { memory: "판단 기억", rag: "Gemma+유사 사례", gemma: "Gemma" };
-const sourceNames = { ADMIN: "관리자", CLAUDE: "Claude" };
-const statusNames = { PENDING: "확인 필요", APPROVED: "승인됨", REJECTED: "반려됨", NOT_NEEDED: "확인 불필요" };
+const sourceNames = { ADMIN: "관리자", CLAUDE: "Claude", GEMMA: "Gemma 자동 판별" };
+const statusNames = { PENDING: "확인 필요", APPROVED: "승인됨", REJECTED: "반려됨", NOT_NEEDED: "확인 불필요", AUTO: "자동 판별" };
 
 export function verdictsOf(item: ReviewItem["item"]): Verdict[] {
   try {

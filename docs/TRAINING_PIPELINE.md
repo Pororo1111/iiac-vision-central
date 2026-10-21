@@ -34,6 +34,12 @@ $PY scripts/train-test-video.py cleanup --run "$RUN"
 - 새 클래스 오버샘플링(2026-10-09): 검토한 `local:` 데이터셋 train 이미지 중 새 클래스(번호 4 이상) 박스가 있는 사진을 `NEW_CLASS_REPEAT`(10)배로 복사해 넣는다(`_r1`~`_r9` 이름, val은 복사 안 함, 스냅샷 `counts.newClassRepeated`).
 - 후보의 클래스 표는 `model.json` `classes` → V36 `model_releases.classes` → 배포 정보 `classes`로 전달된다. IoT가 6클래스 모델을 받아들이는 변경은 `docs/IOT_SESSION_HANDOFF.md`에 인계했고 미구현이다.
 
+## 자동 파이프라인과 오탐 사례 평가 (2026-10-21)
+
+- 자동 파이프라인은 수집 이미지 초안 라벨 학습을 그만두고, 매일 18:00(KST) 오탐 의심 사진을 박스별로 판별해(기본 Gemma `fp-v5`, 설정으로 Claude 헤드리스) `local:auto-fp-YYYYMMDD`를 만든 뒤 판별 사진이 20장 이상 쌓이면 로컬 보강 데이터셋 전체로 이어학습한다(베이스: 장치에 적용된 모델, 50 epoch). 계약·흐름은 `docs/API.md` 자동 파이프라인 절.
+- 평가(`train-test-video.py evaluate`)에 `fpCases`를 더했다. `scripts/fp_eval.py`가 Claude 판별 사례(`.artifacts/ai-assets/fp-eval/cases.jsonl`, 처음 255개: 10/07·10/08·10/14 웹캠의 조끼 오탐 153·정탐 89, 안전모 오탐 13)로 베이스·후보가 예전 오탐을 안 잡은 수와 실제 보호구를 잡은 수를 센다(조끼 0.4·안전모 0.8, IoU 0.3). 후보 학습 스냅샷 train에 없는 사진은 학습 미사용(`heldOut`)으로 따로 센다. 10/21부터 매일 더해지는 사례는 자동 판별(기본 Gemma) 결과라 정답이 보장되지 않는다(`judge` 필드). 배포 판정(기준 test mAP50–95)은 바꾸지 않았다.
+- 기존 모델 비교(2026-10-21, 255개, 대부분 학습에 포함된 사진이라 낙관적): 오탐 해결 3e28f820 86/166 · d3f72979 164/166 · a39af4d5 165/166, 정탐 검출 81/89 · 88/89 · 88/89. 사례 다시 만들기: `.venv/bin/python scripts/fp_eval.py build`, 모델 비교: `report --model A --model B --train-dir 실행/combined-dataset/images/train`.
+
 ## 이전 파이프라인 기록
 
 ### 이전 단계

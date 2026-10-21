@@ -38,14 +38,13 @@ public class PipelineService {
   final TrainingMapper runs;
   final DeploymentMapper deployments;
   final CentralMapper devices;
-  final LabelMapper labelMapper;
   final ObjectMapper json;
   final TransactionTemplate tx;
   final java.nio.file.Path runsRoot;
   public PipelineService(PipelineMapper db,TrainingService training,TrainingMapper runs,DeploymentMapper deployments,
-      CentralMapper devices,LabelMapper labelMapper,ObjectMapper json,PlatformTransactionManager manager,
+      CentralMapper devices,ObjectMapper json,PlatformTransactionManager manager,
       @org.springframework.beans.factory.annotation.Value("${app.training-runs-root:}") String root) {
-    this.db=db;this.training=training;this.runs=runs;this.deployments=deployments;this.devices=devices;this.labelMapper=labelMapper;this.json=json;
+    this.db=db;this.training=training;this.runs=runs;this.deployments=deployments;this.devices=devices;this.json=json;
     this.tx=new TransactionTemplate(manager);
     this.runsRoot=root.isBlank()?null:java.nio.file.Path.of(root).normalize();
   }
@@ -161,56 +160,13 @@ public class PipelineService {
   }
   static List<String> ids(List<UUID> values) { return values==null?List.of():values.stream().map(UUID::toString).distinct().toList(); }
   // ---- 전역 자동 파이프라인 ----
+  // 실행 시각·판별·데이터셋 등록은 AutoFpService(V39)가 맡고, 여기서는 AUTO 파이프라인 행만 만든다.
   static final java.time.ZoneId KST=java.time.ZoneId.of("Asia/Seoul");
-  static final int AUTO_LIMIT=500;
-  public AutoStatus autoStatus() {
-    var settings=db.autoSettings();
-    var now=java.time.ZonedDateTime.now(KST);
-    var next=now.toLocalDate().atTime(settings.runAt()).atZone(KST);
-    if(Objects.equals(settings.lastRunDate(),now.toLocalDate()) || next.isBefore(now)) next=next.plusDays(1);
-    var list=devices.devices();
-    return new AutoStatus(settings,runs.unusedIotCount(),db.labelingQueued(),
-      labelMapper.discardedSince(now.toLocalDate().atStartOfDay(KST).toOffsetDateTime()),
-      list.size(),(int)list.stream().filter(d -> d.online()).count(),next.toOffsetDateTime(),db.latestAuto());
-  }
-  public AutoStatus updateAuto(AutoUpdate update) {
-    db.updateAutoSettings(update.enabled(),update.runAt(),update.minSamples(),update.epochs(),update.basePolicy());
-    return autoStatus();
-  }
-  /** 관리자가 '지금 실행'을 누르면 시각과 무관하게 새 이미지가 1장 이상이면 실행한다. */
-  public View runAutoNow() {
-    String id=tx.execute(status -> startAuto(1,true));
-    require(id!=null,"NO_NEW_IMAGES");
-    return view(db.pipeline(id));
-  }
-  @Scheduled(initialDelayString="${app.pipelines.auto-initial-delay-ms:20000}",fixedDelayString="${app.pipelines.auto-interval-ms:60000}")
-  public void autoTick() {
-    try { tx.executeWithoutResult(status -> {
-      var settings=db.autoSettings();
-      var now=java.time.ZonedDateTime.now(KST);
-      if(!settings.enabled() || Objects.equals(settings.lastRunDate(),now.toLocalDate()) || now.toLocalTime().isBefore(settings.runAt())) return;
-      startAuto(settings.minSamples(),false);
-    }); } catch(Exception e) { log.warn("자동 파이프라인 트리거 실패",e); }
-  }
-  /** 조건을 만족하면 AUTO 파이프라인을 만들고 id를 돌려준다. 오늘 실행 여부와 결과를 기록한다. */
-  String startAuto(int minimum,boolean manual) {
-    var settings=db.lockAutoSettings();
-    var today=java.time.LocalDate.now(KST);
-    if(runs.activeTasks()>0 || !db.active().isEmpty()) {
-      // 학습이 진행 중이면 오늘 기록을 남기지 않고 다음 주기에 다시 확인한다.
-      if(manual) throw new ResponseStatusException(HttpStatus.CONFLICT,"TRAINING_BUSY");
-      return null;
-    }
-    int pending=runs.unusedIotCount();
-    if(pending<minimum) {
-      db.autoRan(today,"새 이미지 "+pending+"장으로 기준 "+minimum+"장 미만이라 건너뜀");
-      return null;
-    }
-    String latest=runs.latestRelease();
-    String base=settings.basePolicy().equals("LATEST") && latest!=null?"release:"+latest:"default";
+  /** 로컬 보강 데이터셋(local:) 전체로 학습하는 AUTO 파이프라인. 수집 이미지는 넣지 않는다. 진행은 주기 tick이 한다. */
+  String createAuto(String base,int epochs,List<String> externalIds) {
     String id=UUID.randomUUID().toString();
-    db.insert(id,"이름 생성 대기","AUTO","{}","[]",json.writeValueAsString(new Options(base,settings.epochs(),0.6)),manual?"auto:manual":"auto:schedule");
-    db.autoRan(today,(manual?"수동 실행":"예약 실행")+" · 새 이미지 "+pending+"장");
+    var external=externalIds.stream().map(e -> Map.of("id",e)).toList();
+    db.insert(id,"이름 생성 대기","AUTO","{}",json.writeValueAsString(external),json.writeValueAsString(new Options(base,epochs,0.6)),"auto:schedule");
     return id;
   }
 
@@ -226,7 +182,7 @@ public class PipelineService {
     switch(p.sourceKind()) {
       case "IOT" -> { context.put("devices",source.deviceIds()==null?0:source.deviceIds().size()); context.put("targetImages",source.targetCount()); }
       case "UPLOAD" -> { context.put("uploadedImages",ids(source.sampleIds()).size()); context.put("videoImports",ids(source.importIds()).size()); }
-      case "AUTO" -> context.put("newIotImages",Math.min(runs.unusedIotCount(),AUTO_LIMIT));
+      case "AUTO" -> context.put("claudeReviewedDatasets",json.readValue(p.external(),ExternalChoice[].class).length);
       default -> { }
     }
     context.put("options",json.readTree(p.options()));
@@ -349,9 +305,10 @@ public class PipelineService {
         snapshot.add(Map.of("id",external.id(),"name",external.name(),"yamlPath",db.externalPath(external.id()),
           "mapping",json.readTree(external.mapping()),"reviewed",external.url().startsWith("local:")));
       }
-      List<String> sampleIds=p.sourceKind().equals("AUTO")?runs.unusedIot(AUTO_LIMIT):p.sourceKind().equals("EXISTING")?runs.unusedLabeled(200)
-        :p.sourceKind().equals("ROBOFLOW")?List.of():members.stream().filter(m -> m.status().equals("LABELED")).map(Member::id).toList();
-      if(Set.of("EXISTING","AUTO").contains(p.sourceKind())) { total=sampleIds.size(); labeled=total; }
+      // AUTO는 Claude가 판별한 로컬 보강 데이터셋만 쓴다(수집 이미지의 베이스 모델 초안 라벨은 모델 오탐을 정답으로 넣는다).
+      List<String> sampleIds=p.sourceKind().equals("EXISTING")?runs.unusedLabeled(200)
+        :Set.of("ROBOFLOW","AUTO").contains(p.sourceKind())?List.of():members.stream().filter(m -> m.status().equals("LABELED")).map(Member::id).toList();
+      if(p.sourceKind().equals("EXISTING")) { total=sampleIds.size(); labeled=total; }
       if(sampleIds.isEmpty() && snapshot.isEmpty()) {
         db.progress(id,"FAILED",null,total,labeled,"학습에 사용할 라벨링 완료 이미지가 없습니다.");return;
       }

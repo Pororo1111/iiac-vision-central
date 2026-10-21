@@ -68,7 +68,7 @@ public class FpCheckService {
   public record Job(String id,String leaseToken,int attempt,String batchId,OffsetDateTime at,String deviceId,String cameraId,
       String path,int width,int height,List<Obj> objects) {}
   /** 판정 근거(V37): gemma(고정 예시), memory(사람이 판단한 비슷한 사례로 바로 결정), rag(비슷한 사례를 예시로 붙여 Gemma 판정). */
-  public record MemoryMatch(@NotBlank @Size(max=36) String id,@NotBlank @Pattern(regexp="CLAUDE|ADMIN") String source,
+  public record MemoryMatch(@NotBlank @Size(max=36) String id,@NotBlank @Pattern(regexp="CLAUDE|ADMIN|GEMMA") String source,
       @NotBlank @Pattern(regexp="real|false") String label,@NotNull Double similarity,Double opposite) {}
   public record Verdict(@NotNull @Min(0) @Max(99) Integer index,@NotBlank @Pattern(regexp="real|false|unsure") String verdict,
       @NotNull @Size(max=100) String seen,@NotNull @Size(max=300) String reason,@Pattern(regexp="gemma|memory|rag") String method,
@@ -125,7 +125,7 @@ public class FpCheckService {
   }
 
   // ---- 관리자 조회 ----
-  static final Set<String> REVIEWS=Set.of("NOT_NEEDED","PENDING","APPROVED","REJECTED");
+  static final Set<String> REVIEWS=Set.of("NOT_NEEDED","PENDING","APPROVED","REJECTED","AUTO");
   public record DatasetInfo(String url,int train,int val,int boxes) {}
   public record ItemView(Item item,String imagePath) {}
   public record View(Summary summary,DatasetInfo dataset,FpMemoryMapper.Counts memory,List<ItemView> items) {}

@@ -24,13 +24,6 @@ public interface TrainingMapper {
       WHERE s.status='LABELED' AND jsonb_array_length(coalesce(s.proposal->'result'->'labels','[]'::jsonb))>0
         AND NOT EXISTS (SELECT 1 FROM training_runs r, jsonb_array_elements(r.snapshot) e WHERE e->>'id'=s.id::text)
       ORDER BY s.created_at DESC,s.id LIMIT #{limit}""") List<String> unusedLabeled(int limit);
-  /** 자동 파이프라인 대상: 여러 IoT가 보낸, 아직 학습에 쓰지 않은 태그 있는 라벨링 완료 이미지. */
-  String UNUSED_IOT="""
-      FROM training_samples s
-      WHERE s.source='IOT' AND s.status='LABELED' AND jsonb_array_length(coalesce(s.proposal->'result'->'labels','[]'::jsonb))>0
-        AND NOT EXISTS (SELECT 1 FROM training_runs r, jsonb_array_elements(r.snapshot) e WHERE e->>'id'=s.id::text)""";
-  @Select("SELECT s.id::text "+UNUSED_IOT+" ORDER BY s.created_at DESC,s.id LIMIT #{limit}") List<String> unusedIot(int limit);
-  @Select("SELECT count(*) "+UNUSED_IOT) int unusedIotCount();
   @Select("SELECT m.id::text FROM model_releases m JOIN training_runs r ON r.id=m.id WHERE m.kind='RUN' AND r.summary->'releaseOverride' IS NULL ORDER BY m.created_at DESC,m.id LIMIT 1") String latestRelease();
   @Insert("INSERT INTO training_tasks(id,run_id,action,status,parameters) VALUES(#{id}::uuid,#{run}::uuid,#{action},'QUEUED',#{parameters}::jsonb)") void enqueue(String id,String run,String action,String parameters);
   @Update("UPDATE training_runs SET state=#{state},summary=summary || #{summary}::jsonb,updated_at=now() WHERE id=#{id}::uuid") void state(String id,String state,String summary);

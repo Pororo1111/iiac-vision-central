@@ -620,7 +620,7 @@ export default function VideoSearchPage() {
                                       <td>{i + 1}</td>
                                       <td>{r.item.cameraId}</td>
                                       <td>{clock(r.item.capturedAt)}</td>
-                                      <td><span>{r.item.reviewStatus === "PENDING" ? `오탐 ${r.item.falseCount ?? 0} · 애매 ${r.item.unsureCount ?? 0}` : r.item.reviewStatus === "APPROVED" ? "승인됨" : "반려됨"}</span></td>
+                                      <td><span>{r.item.reviewStatus === "PENDING" ? `오탐 ${r.item.falseCount ?? 0} · 애매 ${r.item.unsureCount ?? 0}` : r.item.reviewStatus === "APPROVED" ? "승인됨" : r.item.reviewStatus === "AUTO" ? "자동 판별" : "반려됨"}</span></td>
                                     </tr>
                                   ))}
                                 </tbody>

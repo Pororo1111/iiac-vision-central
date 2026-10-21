@@ -272,34 +272,17 @@ class Pipelines(unittest.TestCase):
         self.assertEqual(sql(f"SELECT count(*) FROM labeling_jobs WHERE sample_id='{uuid.UUID(sample['id'])}'").strip(), '0')
 
     def test_auto_pipeline(self):
+        # 2026-10-21 재설계 이후 실행 요청·판별·학습 시작 계약은 tests/auto_pipeline.py가 검증한다. 여기서는 설정 API만 본다.
         original = self.admin.call('GET', '/training/auto-pipeline')[1]['settings']
         self.addCleanup(lambda: self.admin.call('PUT', '/training/auto-pipeline', {**{k: original[k] for k in ('enabled', 'minSamples', 'epochs', 'basePolicy')}, 'runAt': original['runAt'][:5]}, self.csrf))
-        bad = {'enabled': True, 'runAt': '25:00', 'minSamples': 10, 'epochs': 1, 'basePolicy': 'LATEST'}
+        bad = {'enabled': original['enabled'], 'runAt': '25:00', 'minSamples': 10, 'epochs': 1, 'basePolicy': 'DEPLOYED'}
         self.assertEqual(self.admin.call('PUT', '/training/auto-pipeline', bad, self.csrf)[0], 400)
         self.assertEqual(self.admin.call('PUT', '/training/auto-pipeline', {**bad, 'runAt': '03:30'})[0], 403)
         status, updated = self.admin.call('PUT', '/training/auto-pipeline', {**bad, 'runAt': '03:30'}, self.csrf)
-        self.assertEqual((status, updated['settings']['runAt'][:5], updated['settings']['epochs']), (200, '03:30', 1))
+        self.assertEqual((status, updated['settings']['runAt'][:5], updated['settings']['epochs'], updated['settings']['basePolicy']),
+                         (200, '03:30', 1, 'DEPLOYED'))
         self.assertIn('T', updated['nextRunAt'])
-        if updated['pending'] == 0:
-            self.assertEqual(self.admin.call('POST', '/training/auto-pipeline/run', {}, self.csrf), (409, {'error': 'NO_NEW_IMAGES'}))
-        # 태그 있는 IoT 이미지 1장을 만들어 '지금 실행'이 AUTO 파이프라인을 만드는지 확인하고, 학습 전에 바로 취소한다.
-        sample = upload(self.fixture)[1]
-        if not self.claim_and_complete(sample['id'], ['person']):
-            self.skipTest('실행 중인 워커가 먼저 처리했습니다.')
-        self.assertGreaterEqual(self.admin.call('GET', '/training/auto-pipeline')[1]['pending'], 1)
-        if sql("SELECT count(*) FROM training_tasks WHERE status IN ('QUEUED','RUNNING')").strip() != '0':
-            self.skipTest('진행 중인 학습이 있습니다.')
-        status, view = self.admin.call('POST', '/training/auto-pipeline/run', {}, self.csrf)
-        self.assertEqual(status, 202, view)
-        pipeline = view['pipeline']['id']; self.pipelines.append(pipeline)
-        self.assertEqual(self.admin.call('POST', f'/training/pipelines/{pipeline}/cancel', {}, self.csrf)[0], 200)
-        import json
-        self.assertEqual(view['pipeline']['sourceKind'], 'AUTO')
-        self.assertEqual(json.loads(view['pipeline']['options'])['epochs'], 1)
-        self.assertEqual(self.admin.call('POST', '/training/auto-pipeline/run', {}, self.csrf)[0] in (202, 409), True)
-        for extra in [v['pipeline']['id'] for v in self.admin.call('GET', '/training/pipelines')[1] if v['pipeline']['sourceKind'] == 'AUTO' and v['pipeline']['id'] not in self.pipelines and v['pipeline']['stage'] in ('COLLECTING', 'DATASET')]:
-            self.admin.call('POST', f'/training/pipelines/{extra}/cancel', {}, self.csrf); self.pipelines.append(extra)
-
+        self.assertGreaterEqual(updated['pendingPhotos'], 0)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

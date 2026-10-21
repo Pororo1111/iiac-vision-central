@@ -40,7 +40,8 @@ public interface FpCheckMapper {
 
   @Update("""
       UPDATE fp_checks SET status='DONE',error=NULL,model=#{model},prompt_version=#{promptVersion},verdicts=#{verdicts}::jsonb,
-        false_count=#{falseCount},unsure_count=#{unsureCount},review_status=#{review},elapsed_ms=#{elapsedMs},
+        false_count=#{falseCount},unsure_count=#{unsureCount},elapsed_ms=#{elapsedMs},
+        review_status=CASE WHEN review_status='AUTO' THEN review_status ELSE #{review} END,
         lease_token=NULL,lease_until=NULL,finished_at=now()
       WHERE id=#{id}::uuid AND status='RUNNING' AND lease_token=#{token}::uuid""")
   int complete(String id,String token,String model,String promptVersion,String verdicts,int falseCount,int unsureCount,
@@ -105,12 +106,12 @@ public interface FpCheckMapper {
       +" LIMIT #{limit}</script>")
   List<Item> list(String review,String deviceId,String cameraId,OffsetDateTime from,OffsetDateTime to,int limit);
   @Select("SELECT "+COLUMNS+" FROM fp_checks WHERE id=#{id}::uuid") Item item(String id);
-  record Summary(int queued,int running,int failed,int pending,int approved,int rejected,int notNeeded) {}
+  record Summary(int queued,int running,int failed,int pending,int approved,int rejected,int notNeeded,int auto) {}
   @Select("""
       SELECT count(*) FILTER (WHERE status='QUEUED')::int AS queued,count(*) FILTER (WHERE status='RUNNING')::int AS running,
         count(*) FILTER (WHERE status='FAILED')::int AS failed,count(*) FILTER (WHERE review_status='PENDING')::int AS pending,
         count(*) FILTER (WHERE review_status='APPROVED')::int AS approved,count(*) FILTER (WHERE review_status='REJECTED')::int AS rejected,
-        count(*) FILTER (WHERE review_status='NOT_NEEDED')::int AS not_needed
+        count(*) FILTER (WHERE review_status='NOT_NEEDED')::int AS not_needed,count(*) FILTER (WHERE review_status='AUTO')::int AS auto
       FROM fp_checks""")
   Summary summary();
 }

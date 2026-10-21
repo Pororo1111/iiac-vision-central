@@ -22,9 +22,6 @@ public class PipelineController {
   @DeleteMapping("/api/training/pipelines/{id}") public ResponseEntity<Void> delete(@PathVariable UUID id) {
     service.delete(id.toString()); return ResponseEntity.noContent().build();
   }
-  @GetMapping("/api/training/auto-pipeline") public AutoStatus auto() { return service.autoStatus(); }
-  @PutMapping("/api/training/auto-pipeline") public AutoStatus updateAuto(@Valid @RequestBody AutoUpdate body) { return service.updateAuto(body); }
-  @PostMapping("/api/training/auto-pipeline/run") public ResponseEntity<View> runAuto() { return ResponseEntity.accepted().body(service.runAutoNow()); }
   @GetMapping("/api/training/base-models") public List<TrainingModels.BaseModel> baseModels() { return service.baseModels(); }
   @GetMapping("/api/training/external-datasets") public List<External> externals() { return service.externals(); }
   @GetMapping("/api/training/external-datasets/lineage") public Map<String,List<String>> lineage(@RequestParam(required=false) String baseModel) {

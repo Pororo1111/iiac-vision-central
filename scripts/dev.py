@@ -107,6 +107,8 @@ def start(env):
         launch('observer', [python, '-u', str(ROOT / 'ai-worker/observer.py')], ROOT)
         # 장치 송출 녹화(MediaMTX 분할)를 원본 녹화·탐지 배치로 등록해 영상 검색에 넣는다.
         launch('indexer', [python, '-u', str(ROOT / 'ai-worker/stream_indexer.py')], ROOT)
+        # 자동 파이프라인: 정해진 시각에 오탐 의심 사진을 Claude 헤드리스로 판별해 보강 데이터셋·기억을 만든다.
+        launch('autofp', [python, '-u', str(ROOT / 'ai-worker/auto_fp.py')], ROOT)
     print('로컬 개발 서버: http://localhost:8200 / AI 학습: http://localhost:8200/ai-training')
 
 

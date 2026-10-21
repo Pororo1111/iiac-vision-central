@@ -85,6 +85,7 @@ heartbeat 응답에 두 필드가 추가된다. 둘 다 요청 후 2분이 지�
 - 성공 200: `{"accepted":true,"duplicate":false,"eventId":"..."}`.
 - 동일 UUID 재전송도 200이며 `duplicate:true`. **같은 UUID의 내용을 갱신하지 않습니다.** 발신자는 최초 payload를 유지해야 합니다.
 - 다른 장치가 사용한 UUID이면 409. 이벤트 수신은 heartbeat를 대체하지 않습니다.
+- 침입 판정 규칙(2026-10-17 합의, IoT 703bde3 구현·운영 반영, 실제 카메라·중앙 연동 미검증): 작업자가 아닌 사람의 박스가 다각형 영역과 박스 면적의 2% 이상 겹치면 침입이다(이전 발 위치 기준점 방식은 폐지). 작업자는 안전모(신뢰도 0.8 이상) 또는 조끼(0.4 이상)가 사람 박스에 연결된 사람이며, 추적 ID별로 최근 2초 안에 2회·30% 이상 연결되면 작업자가 되고 3초 유지된다. 영역은 라바콘 바닥점 다각형 원래 크기(확장 미적용)이고, 시작은 침입 프레임 2개 연속, 종료는 침입 아님 2초 지속이다. `objectCount`는 작업자를 뺀 침입자 수다. 참고 구현은 `scripts/zone_rules.py`, 테스트는 `tests/test_zone_rules.py`. 중앙 수신 계약은 바뀌지 않는다.
 
 ### 쓰러짐 이벤트 (2026-10-10, V38)
 
@@ -359,6 +360,8 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 
 ## 전역 자동 파이프라인·빈 이미지 삭제 (2026-09-27 밤, V17)
 
+> 2026-10-21 V39로 자동 파이프라인을 바꿨다. 아래 자동 파이프라인 설명(수집 이미지 학습)은 이전 기록이며, 현재 계약은 "자동 파이프라인: 오탐 의심 사진 자동 판별" 절을 따른다. 빈 이미지 삭제는 그대로다.
+
 - 라벨링 완료 결과에 4개 클래스 태그가 하나도 없으면 샘플·라벨링 작업·검토 이력·이미지 파일을 삭제하고 `discarded_samples`에 출처·장치·사유(`NO_OBJECTS`)만 남긴다. 모든 출처에 적용한다. 파일은 커밋 뒤 삭제하며 중간에 멈추면 기동 시 `pending_media_deletions`로 정리한다.
 - 자동 파이프라인(설정 1행): 켜짐·실행 시각(KST, 기본 02:00)·최소 장수(기본 50)·epoch(기본 100)·베이스 정책(`LATEST` 최근 등록 후보 이어학습, 없으면 기본 모델 / `DEFAULT`). 매분 확인하며 하루 한 번, 여러 IoT가 보낸 미사용 태그 이미지(source=IOT, 최대 500장)가 최소 장수 이상이고 다른 학습·파이프라인이 없을 때 `sourceKind=AUTO` 파이프라인을 만든다. 부족하면 그날 결과만 기록한다. 기존 `AUTO_PIPELINE_*` 환경변수 트리거는 제거했다.
 - GET `/api/training/auto-pipeline`: `{settings, pending, labelingQueued, discardedToday, devices, onlineDevices, nextRunAt, latestPipelineId}`. PUT(세션+CSRF): `{enabled, runAt:"HH:MM", minSamples(1~1000), epochs(1~100), basePolicy}`. POST `/api/training/auto-pipeline/run`: 시각과 무관하게 새 이미지 1장 이상이면 202, 없으면 409 `NO_NEW_IMAGES`, 학습 중이면 409 `TRAINING_BUSY`.
@@ -598,7 +601,7 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 | POST `/internal/ai/fp-checks/claim?deviceId=` | 워커 Bearer | 작업 임대(120초). `{id, leaseToken, attempt, batchId, at, deviceId, cameraId, path, width, height, objects:[{index, cls, score, box}]}`. `deviceId`는 검증용 범위 제한 |
 | POST `/internal/ai/fp-checks/{id}/complete` | 워커 Bearer | `{leaseToken, verdicts:[{index, verdict, seen, reason}], model, promptVersion, elapsedMs}`. 보호구 박스마다 정확히 하나(아니면 400 `INVALID_VERDICTS`), 임대 상실 409 `LEASE_LOST` |
 | POST `/internal/ai/fp-checks/{id}/fail`·`/release` | 워커 Bearer | 실패(3회까지 재시도)·모델 연결 장애 되돌림(시도 횟수 미소모) |
-| GET `/api/training/fp-checks?review=&limit=` | 관리자 | `{summary, dataset:{url, train, val, boxes}, items:[{item, imagePath}]}`. `review`는 `PENDING`·`APPROVED`·`REJECTED`·`NOT_NEEDED` |
+| GET `/api/training/fp-checks?review=&limit=` | 관리자 | `{summary, dataset:{url, train, val, boxes}, items:[{item, imagePath}]}`. `review`는 `PENDING`·`APPROVED`·`REJECTED`·`NOT_NEEDED`·`AUTO`(자동 파이프라인 판별, V39·V40). `summary.auto`는 자동 판별 수 |
 | GET `/api/training/fp-checks/{id}` | 관리자 | `{item, imagePath, width, height, objects}` (프레임의 YOLO 객체 전체) |
 | GET `/api/training/fp-checks/{id}/image` | 관리자 | 원본 JPEG |
 | POST `/api/training/fp-checks/{id}/review` | 관리자+CSRF | `{action: APPROVE\|REJECT, removed:[오탐 보호구 박스 index]}` → `{item, dataset}`. `PENDING`이 아니면 409 `REVIEW_NOT_PENDING`, 사람·없는 박스 지정은 400 `INVALID_REMOVED` |
@@ -633,3 +636,32 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 
 - `local:` 데이터셋(직접 확인·관리자 승인 보강)은 개수 제한이 없고, 로보플로우 데이터셋은 5개까지다(초과 400 `TOO_MANY_EXTERNAL`). 요청 목록 최대 30개.
 - GET `/api/training/external-datasets/lineage?baseModel=release:{id}` → `{inBase:[외부 데이터셋 id]}`: 베이스 모델 학습 계보에서 이미 쓴 데이터셋(이어받기로 포함됨). 화면은 "베이스 모델에 포함"으로 표시하고 선택 해제를 안내한다.
+
+## 자동 파이프라인: 오탐 의심 사진 자동 판별 (2026-10-21, V39·V40)
+
+이전 자동 파이프라인(V17)은 수집 이미지를 베이스 모델 초안 라벨로 학습해 모델의 오탐(셔츠를 조끼로 본 박스 등)이 정답으로 들어갔다. 사용자 결정으로 그 경로를 쓰지 않고, 10/21 이전의 학습에 쓰지 않은 수집 이미지 8,481장을 삭제했다. 지금은 매일 정해진 시각에 오탐 의심 사진을 박스별로 자동 판별해 날짜별 보강 데이터셋·오탐 판단 기억을 쌓고, 판별 사진이 기준 수 이상이면 로컬 보강 데이터셋 전체로 학습한다. 배포는 하지 않는다. 판별자는 Gemma가 기본이고(V40, 사용자 요청), 설정으로 Claude 헤드리스를 고를 수 있다.
+
+| 단계 | 담당 | 내용 |
+|---|---|---|
+| 실행 판단 | 중앙 | 켜져 있고 실행 시각(기본 18:00 KST)이 지났는데 오늘 예약 실행을 안 했거나, 관리자 '지금 실행' 요청이 있으면 실행 기록(`auto_fp_runs`, RUNNING, 판별자 포함)을 만든다. 한 번에 하나만 돈다 |
+| 판별 대상 | 중앙 | 시작점(`since`)부터 지금까지 촬영된 오탐 의심 사진(`fp_checks`) 중 관리자가 처리하지 않은 것(`PENDING`·`NOT_NEEDED`·Gemma 확인 전). 검증·시연 장치와 `test-video*` 카메라는 뺀다. 최대 600장, 넘으면 나머지는 다음 실행. 오탐 확인이 이미 낸 Gemma 판정(`gemmaVerdicts`)을 함께 준다 |
+| 초안 | 호스트 작업 `ai-worker/auto_fp.py`(dev.py `autofp`) | 그때 장치에 적용된 모델로 원본을 다시 추론한다. 판별 대상은 조끼 0.2·안전모 0.3 이상 검출과 장치가 보낸 보호구 박스(겹치지 않는 것), 초안은 사람 0.25·콘·장치 0.4 이상 |
+| 판별(GEMMA, 기본) | 호스트 작업 + Ollama `gemma4:12b` | 오탐 확인과 같은 `fp-v5`(`fp_check.judge`): 기억 사례로 바로 결정 → 애매하면 유사 사례를 붙인 Gemma → 오탐이면 재확인. 오탐 확인이 같은 박스(같은 클래스, IoU 0.5 이상)를 이미 판정했으면 그대로 쓴다. 판단 불가(unsure)가 있는 사진은 제외한다. 사람·콘 초안 확인과 놓친 보호구 확인은 하지 않는다. Ollama 연결 실패는 실행 전체를 실패로 둔다 |
+| 판별(CLAUDE, 선택) | Claude 헤드리스 | 사진 2장씩 판별 시트(번호 박스·초안 P1/C1·확대)와 예시 시트를 6장씩 `claude -p --safe-mode --tools Read`로 묻는다(동시 2개). 박스별 R·F·D, `drop`(사람·콘·장치가 아닌 것을 잡은 초안), `exclude`(D가 있거나 착용한 보호구·실제 사람을 놓친 사진) |
+| 데이터셋·기억·사례 | 호스트 작업 | 제외하지 않은 사진으로 `.artifacts/ai-assets/datasets/auto-fp-YYYYMMDD`(6클래스, 같은 분 프레임은 한 split, 약 1/8 val, 묶음이 하나면 마지막 사진만 val, 2장 미만이면 만들지 않음)를 만들고, R·F 박스를 오탐 판단 기억(출처 `GEMMA`·`CLAUDE`, origin `auto-gemma/{fpCheckId}#{n}`)과 오탐 사례 평가(`scripts/fp_eval.py`, `judge` 필드)에 넣는다. Gemma가 기억 사례만으로 결정한 박스는 기존 사례의 복사라 기억에 넣지 않는다 |
+| 등록·학습 | 중앙 | 데이터셋을 `local:`로 등록하고 판별한 사진을 `AUTO` 상태로 바꾼다. 지난 AUTO 학습 이후 데이터셋에 넣은 사진 합이 기준(기본 20장) 이상이면 AUTO 파이프라인을 만든다 |
+
+| API | 인증 | 동작 |
+|---|---|---|
+| GET `/api/training/auto-pipeline` | 관리자 | `{settings:{enabled, runAt, minSamples, epochs, basePolicy, lastRunDate, lastResult, since, requestedAt, judge}, pendingPhotos, untrainedPhotos, running, runs(최근 7), nextRunAt, latestPipelineId, deployedModelId, deployedModelName, localDatasets}` |
+| PUT `/api/training/auto-pipeline` | 관리자+CSRF | `{enabled, runAt:"HH:MM", minSamples(1~1000, 학습 시작 최소 판별 사진), epochs(1~100), basePolicy: DEPLOYED\|LATEST\|DEFAULT, judge?: GEMMA\|CLAUDE}`(judge 생략 시 유지) |
+| POST `/api/training/auto-pipeline/run` | 관리자+CSRF | 지금 실행 요청(켜짐·시각 무관, 1분 안에 작업이 가져감) → 202 상태. 판별 중이면 409 `AUTO_RUNNING` |
+| POST `/internal/ai/auto-pipeline/claim?deviceId=` | 워커 Bearer | 실행할 때가 아니면 204. 아니면 `{runId, triggerKind: SCHEDULE\|MANUAL, since, until, modelId, judge, items:[{id, batchId, capturedAt, deviceId, cameraId, reviewStatus, path, width, height, objects, gemmaVerdicts}]}`. `deviceId`는 검증용 범위 제한 |
+| POST `/internal/ai/auto-pipeline/runs/{id}/finish` | 워커 Bearer | `{status: DONE\|SKIPPED\|FAILED, photos, judged(데이터셋에 넣은 사진), excluded, falseBoxes, realBoxes, memoryAdded, message, detail(JSON 문자열), dataset?:{name: auto-fp-YYYYMMDD[-n], yamlPath, classes, counts}, verdicts?:[{fpCheckId, verdicts(JSON 문자열)}]}` → 실행 기록. 없는 실행 404 `AUTO_RUN_NOT_FOUND`, 끝난 실행 409 `AUTO_RUN_FINISHED`, 경로가 `…/ai-assets/datasets/{name}/data.yaml`이 아니면 400 `INVALID_DATASET_PATH`, 클래스 표 불일치 400 `CLASS_MISMATCH`, 같은 이름 409 `DATASET_EXISTS` |
+
+- 시작점: 성공·건너뜀이면 실행 구간 끝(`until`)으로 옮기고, 실패면 그대로 둬 같은 구간을 다음 실행이 다시 본다. 작업이 6시간 안에 끝을 알리지 않으면 실패로 둔다. 처음 시작점은 V39를 적용한 날 0시(KST)다.
+- 판별한 사진: `review_status=AUTO`, `reviewed_by=auto-gemma|auto-claude`, `auto_verdicts`(`{judge, boxes:[{n, cls, score, box, source: model\|device, method, label: real\|false\|unsure, seen}], excluded, drop, note, dataset, split}`), `auto_run_id`. 오탐 확인 전이면 `DONE`으로 바꿔 오탐 확인을 건너뛰고(오류 칸 "자동 파이프라인 판별로 오탐 확인 생략"), 확인 중이었으면 결과가 와도 `AUTO`를 유지한다. 관리자 확인 대기와 영상 검색 "확인이 필요한 사진"에서 빠진다.
+- 기억 출처 `GEMMA`(V40): 유사 사례 예시(RAG)로는 쓰지만, 기억만으로 바로 결정하는 근거(`fp_memory.decide`)에서는 뺀다. Gemma 오판이 기억을 거쳐 스스로 굳어지지 않게 하기 위해서다. 시드 API `POST /internal/ai/fp-memory/seed`는 선택 필드 `source`(`CLAUDE` 기본·`GEMMA`)를 받는다.
+- 학습: 로컬 보강 데이터셋(`local:`, READY) 전체 + 베이스 정책(`DEPLOYED` 기본: 가장 최근 `APPLIED` 배포 모델, 없으면 `LATEST`→기본 모델)·epoch(기본 50)·신뢰도 0.6으로 `sourceKind=AUTO` 파이프라인을 만든다. 수집 이미지는 넣지 않는다. 이미 대기 중인 AUTO 파이프라인이 있으면 새로 만들지 않는다. 이름 추천·평가 기준(기준 test mAP50–95)은 그대로이고 배포는 관리자가 한다.
+- 비용·시간: Gemma는 로컬이라 비용이 없다. 2026-10-21 시험(사진 8장)에서 대부분 기억으로 결정돼 23초 걸렸다. Claude를 고르면 `total_cost_usd` 합을 `detail.costUsd`에 남긴다(사진 6장 1회 $0.12). `CLAUDE_BIN`·`AUTO_FP_CLAUDE_MODEL`로 바꾼다. 작업 파일은 `.artifacts/auto-fp/`에 30일 보관한다.
+- 평가 `fpCases`: 학습 평가가 판별 사례(`.artifacts/ai-assets/fp-eval/cases.jsonl`, 10/07·10/08·10/14 Claude 판별 255개 + 매일 자동 판별분)로 예전 오탐을 안 잡은 수(`falseCleared`)·실제 보호구를 잡은 수(`realFound`)를 베이스·후보별로 센다(조끼 0.4·안전모 0.8, IoU 0.3). 후보 학습 스냅샷 train에 없는 사진은 `heldOut`으로 따로 센다. 10/21부터 더해지는 사례는 Gemma 판정이라 정답이 보장되지 않는다. 참고값이며 배포 판정에는 쓰지 않는다.

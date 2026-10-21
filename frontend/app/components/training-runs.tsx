@@ -6,7 +6,9 @@ import { api, csrfJson } from "../../lib/api";
 type Sample = { id: string; title: string; deviceId: string };
 type Run = { id: string; name: string; state: string; summary: string; automation: string | null; createdAt: string };
 type Device = { deviceId: string; name: string };
-type Summary = { selected?: number; excluded?: number; error?: string; modelSha256?: string; evaluation?: { eligibleForPromotion: boolean; deltaMap50_95: number }; selection?: { sampleId: string; include: boolean; reason: string }[]; automation?: { release?: string; deployment?: string; reason?: string } };
+type FpCount = { falseCleared: number; realFound: number };
+type FpCases = { cases: { all: { false: number; real: number }; heldOut: { false: number; real: number } }; models?: { baseline: { all: FpCount; heldOut: FpCount }; candidate: { all: FpCount; heldOut: FpCount } } };
+type Summary = { selected?: number; excluded?: number; error?: string; modelSha256?: string; evaluation?: { eligibleForPromotion: boolean; deltaMap50_95: number; fpCases?: FpCases }; selection?: { sampleId: string; include: boolean; reason: string }[]; automation?: { release?: string; deployment?: string; reason?: string } };
 const automationText: Record<string, string> = { REGISTERED: "후보 등록 완료", REQUESTED: "배포 요청 완료", SKIPPED_NO_DEVICE: "배포 장치 미지정", STOPPED: "중단" };
 const states: Record<string, string> = { PREPARING: "박스 생성·선별 중", DATASET_READY: "데이터셋 준비 완료", TRAINING: "학습 중", TRAINED: "후보 모델 생성 완료", EVALUATING: "평가 중", EVALUATED: "평가 완료", FAILED: "실패" };
 export default function TrainingRuns({ step }: { step: string }) {
@@ -77,6 +79,7 @@ export default function TrainingRuns({ step }: { step: string }) {
         {summary.selection && <details><summary>이미지별 선별 사유</summary><ul>{summary.selection.map(item => <li key={item.sampleId}>{item.include ? "포함" : "제외"} · {item.reason} · {item.sampleId.slice(0, 8)}</li>)}</ul></details>}
         {summary.modelSha256 && <p>후보 모델 SHA-256: <code>{summary.modelSha256.slice(0, 16)}…</code></p>}
         {summary.evaluation && <p>mAP50–95 변화: {summary.evaluation.deltaMap50_95.toFixed(4)} · {summary.evaluation.eligibleForPromotion ? "평가 기준 통과" : "평가 기준 미달"}</p>}
+        {summary.evaluation?.fpCases?.models && <p>오탐 사례(베이스→후보): 예전 오탐 {summary.evaluation.fpCases.models.baseline.all.falseCleared}→{summary.evaluation.fpCases.models.candidate.all.falseCleared}/{summary.evaluation.fpCases.cases.all.false}개 해결 · 실제 보호구 {summary.evaluation.fpCases.models.baseline.all.realFound}→{summary.evaluation.fpCases.models.candidate.all.realFound}/{summary.evaluation.fpCases.cases.all.real}개 검출 · 학습 미사용 오탐 {summary.evaluation.fpCases.models.baseline.heldOut.falseCleared}→{summary.evaluation.fpCases.models.candidate.heldOut.falseCleared}/{summary.evaluation.fpCases.cases.heldOut.false} · 정탐 {summary.evaluation.fpCases.models.baseline.heldOut.realFound}→{summary.evaluation.fpCases.models.candidate.heldOut.realFound}/{summary.evaluation.fpCases.cases.heldOut.real}</p>}
         {summary.automation && <p>자동 진행: {[summary.automation.release, summary.automation.deployment].filter(Boolean).map(value => automationText[value!] ?? value).join(" → ")}{summary.automation.reason && ` (${summary.automation.reason})`}</p>}
         {step === "train" && run.state === "DATASET_READY" && <button disabled={busy || active || !Number.isInteger(epochs) || epochs < 1 || epochs > 100} onClick={() => void submit(`/training/runs/${run.id}/train`, { epochs })}>후보 모델 학습 시작</button>}
         {step === "train" && run.state === "EVALUATED" && summary.evaluation?.eligibleForPromotion && <button disabled={busy} onClick={() => void submit(`/training/runs/${run.id}/release`, {})}>배포 후보 등록</button>}
