@@ -18,7 +18,7 @@ type View = { pipeline: Pipeline; run: Run | null; release: Release | null; depl
 type Eta = { done: number; remaining: number | null };
 /** 준비 작업(PREPARING)의 현재 단계. external-label이면 외부 라벨 보정, dataset이면 조합 중이다. */
 type Step = { step: string; current: number; total: number };
-type Cell = { status: "pending" | "running" | "success" | "failed" | "unstable" | "skipped"; text: string };
+type Cell = { status: "pending" | "running" | "success" | "failed" | "skipped"; text: string };
 
 const sourceName = { IOT: "IoT 장치 수집", UPLOAD: "직접 올리기", EXISTING: "기존 수집 이미지", ROBOFLOW: "로보플로우 데이터셋", AUTO: "자동" };
 const deployName: Record<string, string> = { PENDING: "배포 대기", DOWNLOADING: "내려받는 중", VALIDATING: "검증 중", APPLYING: "적용 중", APPLIED: "적용 완료", FAILED: "배포 실패", ROLLED_BACK: "되돌림", CANCELED: "배포 취소" };
@@ -85,12 +85,13 @@ export function cells(view: View, eta?: Eta, step?: Step): Cell[] {
   if (run.state === "TRAINED" || run.state === "EVALUATING") return [collect, label, dataset, { status: "running", text: "평가 중" }, pending()];
   const evaluation = summary.evaluation ?? {};
   const delta = typeof evaluation.deltaMap50_95 === "number" ? `Δ mAP ${evaluation.deltaMap50_95 >= 0 ? "+" : ""}${evaluation.deltaMap50_95.toFixed(4)}` : "";
-  if (!release) return [collect, label, dataset, { status: "unstable", text: `평가 미달 ${delta}${refs(evaluation)}` }, { status: "skipped", text: "배포 불가" }];
+  // 평가 점수와 관계없이 후보로 등록한다(2026-10-22). 미등록은 그 전에 평가를 마친 실행뿐이다.
+  const evaluated: Cell = { status: "success", text: `평가 완료 ${delta}${refs(evaluation)}` };
+  if (!release) return [collect, label, dataset, evaluated, { status: "skipped", text: "후보 미등록" }];
   const latest = deployments[0];
   const deploy: Cell = !latest ? { status: "pending", text: "배포 가능" }
     : { status: latest.status === "APPLIED" ? "success" : ["FAILED", "ROLLED_BACK", "CANCELED"].includes(latest.status) ? "failed" : "running", text: `${latest.deviceId} · ${deployName[latest.status] ?? latest.status}` };
-  if (summary.releaseOverride) return [collect, label, dataset, { status: "unstable", text: `평가 미달 · 관리자 허용 ${delta}${refs(evaluation)}` }, deploy];
-  return [collect, label, dataset, { status: "success", text: `통과 ${delta}${refs(evaluation)}` }, deploy];
+  return [collect, label, dataset, evaluated, deploy];
 }
 
 export default function PipelinesPage() {
@@ -172,10 +173,10 @@ export default function PipelinesPage() {
     setError(""); setMessage("");
     try { await csrfJson(`/training/runs/${view.run.id}/stop`, {}); setMessage(`${view.pipeline.name} 학습을 중단했습니다.`); await refresh(); } catch (cause) { fail(cause); }
   }
-  async function allow(view: View) {
-    if (!view.run || !window.confirm(`${view.pipeline.name}은 평가 기준(기준 test mAP50–95)에 미달했습니다. 그래도 배포 후보로 등록할까요? 자동 파이프라인의 이어학습 베이스(LATEST)로는 쓰지 않습니다.`)) return;
+  async function register(view: View) {
+    if (!view.run) return;
     setError(""); setMessage("");
-    try { await csrfJson(`/training/runs/${view.run.id}/release?override=true`, {}); setMessage(`${view.pipeline.name}을 배포 후보로 등록했습니다. 배포 버튼으로 장치에 배포할 수 있습니다.`); await refresh(); } catch (cause) { fail(cause); }
+    try { await csrfJson(`/training/runs/${view.run.id}/release`, {}); setMessage(`${view.pipeline.name}을 배포 후보로 등록했습니다. 배포 버튼으로 장치에 배포할 수 있습니다.`); await refresh(); } catch (cause) { fail(cause); }
   }
   async function remove(view: View) {
     if (!window.confirm(`${view.pipeline.name} 파이프라인을 삭제할까요? 학습 기록과 학습 결과 파일이 지워지며 되돌릴 수 없습니다. 수집·업로드한 이미지는 남습니다.`)) return;
@@ -186,7 +187,7 @@ export default function PipelinesPage() {
       setMessage(`${view.pipeline.name} 파이프라인을 삭제했습니다.`); await refresh();
     } catch (cause) {
       if (cause instanceof ApiError && cause.message === "PIPELINE_ACTIVE") setError("진행 중인 파이프라인은 먼저 취소하거나 중단하세요.");
-      else if (cause instanceof ApiError && cause.message === "MODEL_REGISTERED") setError("평가를 통과해 등록된 모델이 있는 파이프라인은 삭제할 수 없습니다.");
+      else if (cause instanceof ApiError && cause.message === "MODEL_REGISTERED") setError("배포 후보로 등록된 모델이 있는 파이프라인은 삭제할 수 없습니다.");
       else fail(cause);
     }
   }
@@ -220,7 +221,7 @@ export default function PipelinesPage() {
     : <strong className="name-pending">{view.pipeline.nameStatus === "GENERATING" ? "✨ Gemma가 이름 짓는 중…" : "✨ Gemma 이름 추천 대기"}</strong>}</>;
   const actions = (view: View, r: ReturnType<typeof rowOf>) => <>
     {view.release && <button className="primary" disabled={!r.canDeploy} onClick={() => void openDeploy(view)}>배포</button>}
-    {!view.release && view.run?.state === "EVALUATED" && <button onClick={() => void allow(view)}>미달이지만 배포 허용</button>}
+    {!view.release && view.run?.state === "EVALUATED" && <button onClick={() => void register(view)}>배포 후보 등록</button>}
     {r.canCancelDeploy && <button onClick={() => void cancelDeploy(view)}>배포 취소</button>}
     {["COLLECTING", "LABELING", "DATASET"].includes(view.pipeline.stage) && <button onClick={() => void cancel(view)}>취소</button>}
     {r.active && <button className="danger" onClick={() => void stop(view)}>중단</button>}
@@ -236,7 +237,7 @@ export default function PipelinesPage() {
       <AutoPipeline onStarted={() => void refresh().catch(fail)} />
       <section className="training-card">
         <div className="collection-heading"><div><h2>파이프라인 목록</h2><p className="muted">단계별 상태 · 5초마다 갱신</p></div>
-          <div className="stage-legend">{[["success", "완료"], ["running", "진행 중"], ["unstable", "평가 미달"], ["failed", "실패"], ["pending", "대기"]].map(([key, name]) => <span key={key}><i className={`stage-swatch ${key}`} />{name}</span>)}</div></div>
+          <div className="stage-legend">{[["success", "완료"], ["running", "진행 중"], ["failed", "실패"], ["pending", "대기"]].map(([key, name]) => <span key={key}><i className={`stage-swatch ${key}`} />{name}</span>)}</div></div>
         {views === null ? <p className="muted">불러오는 중입니다.</p> : views.length === 0 ? <div className="collection-empty"><strong>아직 만든 파이프라인이 없습니다.</strong><p className="muted">위의 “새로운 파이프라인”으로 시작하세요.</p></div> :
           <>
           {/* PC: 젠킨스식 스테이지 표. 칸 안에서 줄바꿈한다. */}

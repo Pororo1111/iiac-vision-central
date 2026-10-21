@@ -51,7 +51,7 @@ export default function ModelDeployments({ onData, reloadKey = 0, focus = null }
   }
   async function save(device: string) {
     const target = modelOf(draft.modelId);
-    const text = draft.mode === "AUTO" ? `${device}를 자동 배포로 바꿀까요? 평가를 통과한 새 모델이 자동으로 배포될 수 있습니다.`
+    const text = draft.mode === "AUTO" ? `${device}를 자동 배포로 바꿀까요? 새로 등록된 모델이 자동으로 배포될 수 있습니다.`
       : target ? `${device}를 ${target.name}(SHA ${short(target.sha256)})로 고정할까요? 현재 모델과 다르면 바로 배포를 요청하고, 적용 전인 다른 배포는 취소합니다.`
       : `${device}를 현재 모델로 유지(고정)할까요? 적용 전인 배포는 취소합니다.`;
     if (!window.confirm(text)) return;
@@ -80,12 +80,12 @@ export default function ModelDeployments({ onData, reloadKey = 0, focus = null }
       <span className="subline mono">{p.activeSha256 ? `SHA ${short(p.activeSha256)}` : "활성 해시 미보고"}</span></>;
   };
   const target = (p: Policy) => {
-    if (p.mode === "AUTO") return <span className="muted">자동 (평가 통과 모델)</span>;
+    if (p.mode === "AUTO") return <span className="muted">자동 (새 등록 모델)</span>;
     const m = modelOf(p.pinnedModelId);
     return p.pinnedModelId ? <><strong>{m?.name ?? p.pinnedModelId.slice(0, 8)}</strong><span className="subline mono">SHA {short(p.pinnedSha256)}</span></> : <span className="muted">현재 모델 유지</span>;
   };
   return <div className="training-runs">
-    <p>장치마다 배포 정책을 정합니다. <strong>고정</strong>이면 지정한 모델만 배포되고 자동 파이프라인의 배포와 다른 모델 배포 요청은 막힙니다. <strong>자동</strong>이면 평가를 통과한 새 모델이 배포될 수 있습니다.</p>
+    <p>장치마다 배포 정책을 정합니다. <strong>고정</strong>이면 지정한 모델만 배포되고 자동 파이프라인의 배포와 다른 모델 배포 요청은 막힙니다. <strong>자동</strong>이면 새로 등록된 모델이 배포될 수 있습니다.</p>
     <p className="muted">새 장치의 기본값은 고정(현재 모델 유지)입니다. 장치는 heartbeat(5초)로 배포 요청을 받아 적용합니다.</p>
     {error && <p role="alert">{error}</p>}{message && <p className="notice">{message}</p>}
     <div className="table-scroll"><table><thead><tr><th>장치</th><th>정책</th><th>지정 모델</th><th>실행 중 모델</th><th>최근 배포</th><th /></tr></thead><tbody>

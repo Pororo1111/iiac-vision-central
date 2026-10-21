@@ -8,7 +8,7 @@ type Run = { id: string; name: string; state: string; summary: string; automatio
 type Device = { deviceId: string; name: string };
 type FpCount = { falseCleared: number; realFound: number };
 type FpCases = { cases: { all: { false: number; real: number }; heldOut: { false: number; real: number } }; models?: { baseline: { all: FpCount; heldOut: FpCount }; candidate: { all: FpCount; heldOut: FpCount } } };
-type Summary = { selected?: number; excluded?: number; error?: string; modelSha256?: string; evaluation?: { eligibleForPromotion: boolean; deltaMap50_95: number; fpCases?: FpCases }; selection?: { sampleId: string; include: boolean; reason: string }[]; automation?: { release?: string; deployment?: string; reason?: string } };
+type Summary = { selected?: number; excluded?: number; error?: string; modelSha256?: string; evaluation?: { deltaMap50_95: number; fpCases?: FpCases }; selection?: { sampleId: string; include: boolean; reason: string }[]; automation?: { release?: string; deployment?: string; reason?: string } };
 const automationText: Record<string, string> = { REGISTERED: "후보 등록 완료", REQUESTED: "배포 요청 완료", SKIPPED_NO_DEVICE: "배포 장치 미지정", STOPPED: "중단" };
 const states: Record<string, string> = { PREPARING: "박스 생성·선별 중", DATASET_READY: "데이터셋 준비 완료", TRAINING: "학습 중", TRAINED: "후보 모델 생성 완료", EVALUATING: "평가 중", EVALUATED: "평가 완료", FAILED: "실패" };
 export default function TrainingRuns({ step }: { step: string }) {
@@ -63,7 +63,7 @@ export default function TrainingRuns({ step }: { step: string }) {
         <label><input type="checkbox" checked={auto} onChange={event => setAuto(event.target.checked)} />구성 후 학습·평가·후보 등록·배포 요청까지 자동으로 진행</label>
         {auto && <><label>학습 횟수(epoch)<input type="number" min={1} max={100} value={autoEpochs} onChange={event => setAutoEpochs(Number(event.target.value))} /></label>
           <label>배포 요청 장치<select value={deviceId} onChange={event => setDeviceId(event.target.value)}><option value="">후보 등록까지만</option>{devices.map(device => <option key={device.deviceId} value={device.deviceId}>{device.name} ({device.deviceId})</option>)}</select></label>
-          <p className="muted">평가에서 기준 모델 이상일 때만 후보 등록·배포 요청으로 넘어갑니다. 현장 적용은 IoT에서 명시적으로 실행합니다.</p></>}
+          <p className="muted">평가가 끝나면 점수와 관계없이 후보 등록·배포 요청으로 넘어갑니다. 고정(PINNED) 장치에는 자동 배포되지 않습니다.</p></>}
       </fieldset>
       <button disabled={busy || active || !name.trim() || selected.length === 0 || (auto && (!Number.isInteger(autoEpochs) || autoEpochs < 1 || autoEpochs > 100))}>선택한 {selected.length}장으로 데이터셋 구성</button>
     </form>}
@@ -78,12 +78,11 @@ export default function TrainingRuns({ step }: { step: string }) {
         {summary.error && <p role="alert">{summary.error}</p>}
         {summary.selection && <details><summary>이미지별 선별 사유</summary><ul>{summary.selection.map(item => <li key={item.sampleId}>{item.include ? "포함" : "제외"} · {item.reason} · {item.sampleId.slice(0, 8)}</li>)}</ul></details>}
         {summary.modelSha256 && <p>후보 모델 SHA-256: <code>{summary.modelSha256.slice(0, 16)}…</code></p>}
-        {summary.evaluation && <p>mAP50–95 변화: {summary.evaluation.deltaMap50_95.toFixed(4)} · {summary.evaluation.eligibleForPromotion ? "평가 기준 통과" : "평가 기준 미달"}</p>}
+        {summary.evaluation && <p>mAP50–95 변화: {summary.evaluation.deltaMap50_95.toFixed(4)}</p>}
         {summary.evaluation?.fpCases?.models && <p>오탐 사례(베이스→후보): 예전 오탐 {summary.evaluation.fpCases.models.baseline.all.falseCleared}→{summary.evaluation.fpCases.models.candidate.all.falseCleared}/{summary.evaluation.fpCases.cases.all.false}개 해결 · 실제 보호구 {summary.evaluation.fpCases.models.baseline.all.realFound}→{summary.evaluation.fpCases.models.candidate.all.realFound}/{summary.evaluation.fpCases.cases.all.real}개 검출 · 학습 미사용 오탐 {summary.evaluation.fpCases.models.baseline.heldOut.falseCleared}→{summary.evaluation.fpCases.models.candidate.heldOut.falseCleared}/{summary.evaluation.fpCases.cases.heldOut.false} · 정탐 {summary.evaluation.fpCases.models.baseline.heldOut.realFound}→{summary.evaluation.fpCases.models.candidate.heldOut.realFound}/{summary.evaluation.fpCases.cases.heldOut.real}</p>}
         {summary.automation && <p>자동 진행: {[summary.automation.release, summary.automation.deployment].filter(Boolean).map(value => automationText[value!] ?? value).join(" → ")}{summary.automation.reason && ` (${summary.automation.reason})`}</p>}
         {step === "train" && run.state === "DATASET_READY" && <button disabled={busy || active || !Number.isInteger(epochs) || epochs < 1 || epochs > 100} onClick={() => void submit(`/training/runs/${run.id}/train`, { epochs })}>후보 모델 학습 시작</button>}
-        {step === "train" && run.state === "EVALUATED" && summary.evaluation?.eligibleForPromotion && <button disabled={busy} onClick={() => void submit(`/training/runs/${run.id}/release`, {})}>배포 후보 등록</button>}
-        {step === "train" && run.state === "EVALUATED" && summary.evaluation && !summary.evaluation.eligibleForPromotion && <button disabled={busy} onClick={() => { if (window.confirm("평가 기준에 미달한 모델입니다. 그래도 배포 후보로 등록할까요?")) void submit(`/training/runs/${run.id}/release?override=true`, {}); }}>미달이지만 배포 허용</button>}
+        {step === "train" && run.state === "EVALUATED" && <button disabled={busy} onClick={() => void submit(`/training/runs/${run.id}/release`, {})}>배포 후보 등록</button>}
         {step === "train" && run.state === "TRAINED" && <button disabled={busy || active} onClick={() => void submit(`/training/runs/${run.id}/evaluate`, {})}>기준 모델과 평가</button>}
       </article>;
     })}

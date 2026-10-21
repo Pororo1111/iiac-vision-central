@@ -142,7 +142,7 @@ Flyway 적용 이력은 보존한다. UTC ISO 8601과 PostgreSQL `timestamptz`�
 | `/training-data`, `/ai-training/collect` | 수신 이미지 집계·필터·페이지·가로 넘김, 이미지·영상 파일·유튜브 링크 직접 올리기와 영상 가져오기 상태 |
 | `/ai-training/label` | Gemma 자동 처리 결과·태그·작업 현황 |
 | `/ai-training/dataset` | LABELED 이미지 최대 40장 선택 → YOLO·Gemma 자동 선별 → 기준 자료와 독립 스냅샷 구성 |
-| `/ai-training/train` | 데이터셋별 1~100 epoch 학습 요청, 상태·후보 해시, 기준 모델과 평가, 통과 후보 등록 |
+| `/ai-training/train` | 데이터셋별 1~100 epoch 학습 요청, 상태·후보 해시, 기준 모델과 평가, 후보 등록 |
 | `/ai-training/deploy` | 등록 후보·대상 장치 선택, 배포 요청·상태 이력. 현장 자동 적용은 별도 IoT의 명시적 실행 필요 |
 
 `/ai-training`은 다섯 단계 메뉴다. 과거 `analyze`·`review` 링크는 `label`로 이동한다. 관제·학습 화면은 밝은 배경·흰색 카드·청록 강조를 사용한다.
@@ -159,7 +159,7 @@ Flyway 적용 이력은 보존한다. UTC ISO 8601과 PostgreSQL `timestamptz`�
 
 ### 모델 배포
 
-- 평가한 후보는 `release/model.pt`에 복사한다. 관리자 등록 시 평가 통과와 SHA-256·최대 512 MiB를 확인해 `model_releases`에 저장한다.
+- 평가한 후보는 점수와 관계없이 `release/model.pt`에 복사한다. 등록 시 SHA-256·최대 512 MiB를 확인해 `model_releases`에 저장한다(2026-10-22부터 평가 점수로 등록을 막지 않는다).
 - `model_deployments`는 장치별 활성 요청을 하나만 허용한다. IoT는 기존 장치 Bearer로 자기 배포 명세와 모델만 요청할 수 있다.
 - 상태는 PENDING → DOWNLOADING → VALIDATING → APPLYING → APPLIED다. 비완료 단계에서 FAILED, APPLYING에서 ROLLED_BACK을 허용한다. 관리자는 적용 전 단계(PENDING·DOWNLOADING·VALIDATING)의 배포를 `POST /api/training/deployments/{id}/cancel`(세션+CSRF)로 CANCELED 처리할 수 있다. 이미 CANCELED면 그대로 성공, APPLYING 이후·종료 상태는 409 `DEPLOYMENT_NOT_CANCELABLE`, 없는 id는 404다. 취소 후 IoT의 desired·파일·상태 보고는 종료 배포와 같이 빠지거나 409로 막힌다(V19). 완료에는 대상 모델 해시가 필요하다.
 - 같은 상태·같은 활성 해시의 보고는 재전송 성공 처리한다. 종료된 요청은 다시 다운로드할 수 없다.

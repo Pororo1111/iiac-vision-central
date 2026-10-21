@@ -65,17 +65,16 @@ def main():
     for state in ('TRAINING', 'EVALUATING', 'EVALUATED'):
         assert state in seen or state == 'TRAINING', seen
     outcome, evaluation = summary['automation'], summary['evaluation']
-    if evaluation['eligibleForPromotion']:
-        assert outcome == {**outcome, 'release': 'REGISTERED', 'deployment': 'REQUESTED'}, outcome
+    # 평가 점수와 관계없이 후보로 등록한다.
+    assert outcome['release'] == 'REGISTERED', outcome
+    assert any(m['id'] == run['id'] for m in call(opener, '/training/models'))
+    if outcome.get('deployment') == 'REQUESTED':
         deployment = next(d for d in call(opener, '/training/deployments') if d['id'] == outcome['deploymentId'])
         assert deployment['deviceId'] == args.device_id and deployment['status'] == 'PENDING', deployment
-    else:
-        assert outcome == {'release': 'STOPPED', 'reason': 'EVALUATION_REJECTED'}, outcome
-        assert all(m['id'] != run['id'] for m in call(opener, '/training/models'))
     (ROOT / '.artifacts/verify-automation-run.json').write_text(json.dumps({'id': run['id'], 'states': seen,
                                                                            'automation': outcome}))
     print('상태 전이:', ' → '.join(seen))
-    print('평가 mAP50-95 변화:', round(evaluation['deltaMap50_95'], 4), '통과' if evaluation['eligibleForPromotion'] else '미달')
+    print('평가 mAP50-95 변화:', round(evaluation['deltaMap50_95'], 4))
     print('자동 후속 결과:', outcome)
 
 

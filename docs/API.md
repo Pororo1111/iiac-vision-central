@@ -290,7 +290,7 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 | GET /api/training/runs/{id} | 실행 요약 조회 |
 | POST /api/training/runs/{id}/train | `{epochs: 1~100}`. DATASET_READY에서만 TRAINING으로 전이. |
 | POST /api/training/runs/{id}/evaluate | TRAINED에서만 EVALUATING으로 전이. 기준·후보 모델을 같은 test에서 평가. |
-| POST /api/training/runs/{id}/release | EVALUATED이고 평가를 통과한 파일만 SHA-256 확인 후 후보 등록. `?override=true`면 관리자 판단으로 평가 미달 실행도 등록하고 summary `releaseOverride {by, at}`에 남긴다(자동 경로는 쓰지 않음). 이런 후보는 자동 파이프라인 LATEST 베이스에서 제외한다. |
+| POST /api/training/runs/{id}/release | EVALUATED 실행을 SHA-256 확인 후 후보 등록. 평가 점수(기준 대비 mAP)로 등록을 막지 않는다(2026-10-22, 이전 `EVALUATION_REJECTED`·`?override=true`·summary `releaseOverride` 제거). `release/model.pt`가 없으면 `model.json` weights를 해시 확인 후 복사한다. |
 | GET /api/training/models | 등록된 후보 최대 100개. id, sha256, sizeBytes, createdAt, name(기본 모델 라벨·파이프라인 또는 실행 이름), source(BASE·MANUAL·AUTO), candidateMap·baselineMap(평가 test mAP50–95, BASE는 평가 기준으로 쓰인 최근 값). |
 | GET /api/training/deployments | 최근 배포 요청 40개 |
 | POST /api/training/deployments/{id}/cancel | 적용 전 배포 요청 취소(CANCELED) |
@@ -310,10 +310,10 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 |---|---|
 | `{release: "REGISTERED", deployment: "REQUESTED", deploymentId}` | 후보 등록과 PENDING 배포 요청 완료 |
 | `{release: "REGISTERED", deployment: "SKIPPED_NO_DEVICE"}` | 장치 미지정으로 후보 등록까지만 진행 |
-| `{release: "STOPPED", reason}` | 등록 거부. 평가 미달은 `EVALUATION_REJECTED` |
+| `{release: "STOPPED", reason}` | 등록 실패. 예: `MODEL_HASH_MISMATCH`, `MODEL_FILE_MISSING` |
 | `{release: "REGISTERED", deployment: "STOPPED", reason}` | 등록 후 배포 요청 거부. 예: `DEPLOYMENT_ACTIVE`, `DEVICE_NOT_REGISTERED` |
 
-어느 단계든 실패하면 기존과 같이 FAILED로 멈춘다. 평가 기준(기준 mAP50–95 이상)은 자동 진행에서도 완화하지 않는다. 배포 요청은 IoT가 명시적 CLI로 가져가야 적용되며 중앙이 장치 모델을 직접 교체하지 않는다.
+어느 단계든 실패하면 기존과 같이 FAILED로 멈춘다. 평가는 기준·후보 점수를 기록하는 참고값이며 등록·배포 요청을 막지 않는다(2026-10-22). 고정(PINNED) 장치에는 자동 배포 요청이 `DEVICE_PINNED`로 막힌다. 중앙이 장치 모델을 직접 교체하지 않는다.
 
 주기 트리거는 `AUTO_PIPELINE_ENABLED=true`일 때만 동작한다. 60초마다 활성 학습 작업이 없고, 이전 실행 스냅샷에 포함된 적 없고 Gemma 태그가 하나 이상인 LABELED 이미지가 `AUTO_PIPELINE_MIN_SAMPLES`(기본 10) 이상이면 최근 최대 40장으로 자동 실행을 만든다. `AUTO_PIPELINE_EPOCHS`(기본 1), `AUTO_PIPELINE_CONFIDENCE`(기본 0.6), `AUTO_PIPELINE_DEVICE_ID`(기본 없음)를 사용한다. 실패한 실행의 이미지도 재사용하지 않아 같은 입력으로 반복 실패하지 않는다.
 
@@ -339,7 +339,7 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 | GET `/api/training/pipelines` | 최근 30개 `{pipeline, run, release, deployments}` |
 | POST `/api/training/pipelines` | `{name, sourceKind: IOT\|UPLOAD\|EXISTING\|ROBOFLOW, source, external:[{id}], options:{baseModel, epochs(1~100), confidence(0.5~0.95)}}` 202. IOT는 `deviceIds`·`targetCount`(1~200)·`includeExisting`, UPLOAD는 업로드 API가 돌려준 `sampleIds`·`importIds`, ROBOFLOW는 `external` 1개 이상(수집·라벨링 없이 데이터셋 단계로 진행, V14) |
 | POST `/api/training/pipelines/{id}/cancel` | 수집·라벨링·데이터셋 대기 단계에서만 취소. 그 외 409 `PIPELINE_ALREADY_STARTED` |
-| DELETE `/api/training/pipelines/{id}` | 끝난(취소·실패·평가 미달) 파이프라인과 학습 실행·작업 기록·실행 폴더 삭제, 204. 진행 중 409 `PIPELINE_ACTIVE`, 등록 모델 있음 409 `MODEL_REGISTERED`, 없음 404 `PIPELINE_NOT_FOUND`. 수집·업로드 이미지는 남기며, 지운 실행에 쓰였던 이미지는 다시 미사용으로 집계된다 |
+| DELETE `/api/training/pipelines/{id}` | 끝난(취소·실패·후보 미등록) 파이프라인과 학습 실행·작업 기록·실행 폴더 삭제, 204. 진행 중 409 `PIPELINE_ACTIVE`, 등록 모델 있음 409 `MODEL_REGISTERED`, 없음 404 `PIPELINE_NOT_FOUND`. 수집·업로드 이미지는 남기며, 지운 실행에 쓰였던 이미지는 다시 미사용으로 집계된다 |
 | POST `/api/training/runs/{id}/stop` | 진행 중 실행 중단. 작업을 FAILED로 바꾸면 워커 임대 갱신이 실패해 학습 자식 프로세스를 종료한다. summary에 `stopped:true`. 진행 중이 아니면 409 `RUN_NOT_ACTIVE` |
 | GET `/api/training/runs/{id}/metrics` | YOLO `results.csv`의 `{columns, rows}`(에포크별 손실·mAP·정밀도·재현율·학습률). 없으면 빈 배열 |
 | GET `/api/training/base-models` | `[{key,label,description,kind,size,map,createdAt}]`. key는 `default`(현장 기본 모델), `yolo26n`·`yolo26m`(사전학습), `release:<id>`(등록 후보). kind `SITE\|PRETRAINED\|RELEASE`, size는 규모·파일 크기, map은 등록 후보의 기준 test mAP50–95(그 외 null) |
@@ -662,6 +662,6 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 - 시작점: 성공·건너뜀이면 실행 구간 끝(`until`)으로 옮기고, 실패면 그대로 둬 같은 구간을 다음 실행이 다시 본다. 작업이 6시간 안에 끝을 알리지 않으면 실패로 둔다. 처음 시작점은 V39를 적용한 날 0시(KST)다.
 - 판별한 사진: `review_status=AUTO`, `reviewed_by=auto-gemma|auto-claude`, `auto_verdicts`(`{judge, boxes:[{n, cls, score, box, source: model\|device, method, label: real\|false\|unsure, seen}], excluded, drop, note, dataset, split}`), `auto_run_id`. 오탐 확인 전이면 `DONE`으로 바꿔 오탐 확인을 건너뛰고(오류 칸 "자동 파이프라인 판별로 오탐 확인 생략"), 확인 중이었으면 결과가 와도 `AUTO`를 유지한다. 관리자 확인 대기와 영상 검색 "확인이 필요한 사진"에서 빠진다.
 - 기억 출처 `GEMMA`(V40): 유사 사례 예시(RAG)로는 쓰지만, 기억만으로 바로 결정하는 근거(`fp_memory.decide`)에서는 뺀다. Gemma 오판이 기억을 거쳐 스스로 굳어지지 않게 하기 위해서다. 시드 API `POST /internal/ai/fp-memory/seed`는 선택 필드 `source`(`CLAUDE` 기본·`GEMMA`)를 받는다.
-- 학습: 로컬 보강 데이터셋(`local:`, READY) 전체 + 베이스 정책(`DEPLOYED` 기본: 가장 최근 `APPLIED` 배포 모델, 없으면 `LATEST`→기본 모델)·epoch(기본 50)·신뢰도 0.6으로 `sourceKind=AUTO` 파이프라인을 만든다. 수집 이미지는 넣지 않는다. 이미 대기 중인 AUTO 파이프라인이 있으면 새로 만들지 않는다. 이름 추천·평가 기준(기준 test mAP50–95)은 그대로이고 배포는 관리자가 한다.
+- 학습: 로컬 보강 데이터셋(`local:`, READY) 전체 + 베이스 정책(`DEPLOYED` 기본: 가장 최근 `APPLIED` 배포 모델, 없으면 `LATEST`→기본 모델)·epoch(기본 50)·신뢰도 0.6으로 `sourceKind=AUTO` 파이프라인을 만든다. 수집 이미지는 넣지 않는다. 이미 대기 중인 AUTO 파이프라인이 있으면 새로 만들지 않는다. 이름 추천은 그대로이고, 평가 점수와 관계없이 후보로 등록되며 배포는 관리자가 한다.
 - 비용·시간: Gemma는 로컬이라 비용이 없다. 2026-10-21 시험(사진 8장)에서 대부분 기억으로 결정돼 23초 걸렸다. Claude를 고르면 `total_cost_usd` 합을 `detail.costUsd`에 남긴다(사진 6장 1회 $0.12). `CLAUDE_BIN`·`AUTO_FP_CLAUDE_MODEL`로 바꾼다. 작업 파일은 `.artifacts/auto-fp/`에 30일 보관한다.
 - 평가 `fpCases`: 학습 평가가 판별 사례(`.artifacts/ai-assets/fp-eval/cases.jsonl`, 10/07·10/08·10/14 Claude 판별 255개 + 매일 자동 판별분)로 예전 오탐을 안 잡은 수(`falseCleared`)·실제 보호구를 잡은 수(`realFound`)를 베이스·후보별로 센다(조끼 0.4·안전모 0.8, IoU 0.3). 후보 학습 스냅샷 train에 없는 사진은 `heldOut`으로 따로 센다. 10/21부터 더해지는 사례는 Gemma 판정이라 정답이 보장되지 않는다. 참고값이며 배포 판정에는 쓰지 않는다.

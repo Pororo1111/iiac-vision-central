@@ -1043,7 +1043,6 @@ td strong {
 .stage-cell.success, .stage-swatch.success { background: #dff3e7; color: #1c6b43; }
 .stage-cell.running, .stage-swatch.running { background: #dff0fb; color: #1f5f8b; }
 .stage-cell.failed, .stage-swatch.failed { background: #fbe3e1; color: #9b2c22; }
-.stage-cell.unstable, .stage-swatch.unstable { background: #fdf1d6; color: #8a5a00; }
 .stage-cell.pending, .stage-swatch.pending { background: #f0f3f5; color: #8a9aa1; }
 .stage-cell.skipped { background: repeating-linear-gradient(135deg,#f3f5f6,#f3f5f6 6px,#eaeef0 6px,#eaeef0 12px); color: #8a9aa1; }
 .stage-spinner { flex: none; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: stage-spin .9s linear infinite; }

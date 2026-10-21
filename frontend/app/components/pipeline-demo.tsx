@@ -17,6 +17,6 @@ export default function PipelineDemo() {
         {index < STAGES.length - 1 && <span className="pipeline-demo-link" aria-hidden="true"><span /></span>}
       </li>)}
     </ol>
-    <p className="muted">수집 방식과 학습 옵션만 고르면 라벨링·데이터셋 구성은 자동으로 끝나고, 평가를 통과한 모델은 목록에서 바로 배포할 수 있습니다.</p>
+    <p className="muted">수집 방식과 학습 옵션만 고르면 라벨링·데이터셋 구성은 자동으로 끝나고, 평가를 마친 모델은 목록에서 바로 배포할 수 있습니다.</p>
   </section>;
 }

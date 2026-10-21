@@ -82,14 +82,14 @@ def execute(task, api, token):
         return {'modelSha256': model['sha256'], 'epochs': parameters['epochs'], 'modelStatus': 'CANDIDATE'}
     cli.run_with_progress(run, 'evaluate', lambda: cli.evaluate(run, device))
     evaluation = json.loads((run / 'evaluation.json').read_text())
-    if evaluation['eligibleForPromotion']:
-        model = json.loads((run / 'model.json').read_text())
-        source = Path(model['weights'])
-        if hashlib.sha256(source.read_bytes()).hexdigest() != model['sha256']:
-            raise ValueError('후보 모델 해시가 변경됐습니다.')
-        release = run / 'release'
-        release.mkdir(exist_ok=True)
-        shutil.copy2(source, release / 'model.pt')
+    # 평가 점수와 관계없이 후보 파일을 준비한다. 등록 여부는 중앙이 결정한다.
+    model = json.loads((run / 'model.json').read_text())
+    source = Path(model['weights'])
+    if hashlib.sha256(source.read_bytes()).hexdigest() != model['sha256']:
+        raise ValueError('후보 모델 해시가 변경됐습니다.')
+    release = run / 'release'
+    release.mkdir(exist_ok=True)
+    shutil.copy2(source, release / 'model.pt')
     return {'evaluation': evaluation}
 
 

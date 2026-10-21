@@ -189,7 +189,7 @@ export default function PipelineWizard() {
           <h2>학습 옵션</h2>
           <p className="wizard-name-note">✨ 모델 이름은 따로 적지 않습니다. 학습을 시작하기 전에 Gemma4가 데이터 구성과 학습 옵션을 보고 추천한 이름으로 먼저 정합니다.</p>
           <h3>베이스 모델</h3>
-          <p className="muted">어느 모델에서 학습을 시작할지 고르세요. 평가를 통과해 등록된 후보가 생기면 이 목록에 함께 나옵니다.</p>
+          <p className="muted">어느 모델에서 학습을 시작할지 고르세요. 학습·평가를 마쳐 등록된 후보가 생기면 이 목록에 함께 나옵니다.</p>
           <div className="table-scroll"><table className="model-pick">
             <thead><tr><th /><th>모델</th><th>종류</th><th>규모</th><th>기준 test mAP50–95</th><th>설명</th></tr></thead>
             <tbody>{baseModels.map(item => <tr key={item.key} className={baseModel === item.key ? "chosen" : ""} onClick={() => setBaseModel(item.key)}>
@@ -214,7 +214,7 @@ export default function PipelineWizard() {
             <dt>자동 라벨링</dt><dd>{kind === "ROBOFLOW" ? "건너뜀(사람 라벨 사용)" : "Gemma 자동"}</dd>
             <dt>데이터셋 구성</dt><dd>{kind === "ROBOFLOW" ? "기준 데이터셋" : "YOLO·Gemma 자동 선별 + 기준 데이터셋"}{external.length ? ` + 외부·보강 데이터셋 ${external.length}개(train·val 전체)` : ""}</dd>
             <dt>학습</dt><dd>{model?.label ?? baseModel} · {epochs} epoch · 신뢰도 {confidence.toFixed(2)}</dd>
-            <dt>배포</dt><dd>평가를 통과하면 목록의 배포 버튼으로 IoT 장치에 보냅니다.</dd>
+            <dt>배포</dt><dd>평가가 끝나면 목록의 배포 버튼으로 IoT 장치에 보냅니다.</dd>
           </dl>
         </>}
         <div className="training-actions wizard-nav">

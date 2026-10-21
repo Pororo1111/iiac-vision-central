@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 import hashlib
 import http.cookiejar
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -694,7 +693,6 @@ def evaluate(run: Path, device: str) -> None:
                                     "sha256": hashlib.sha256(weights.read_bytes()).hexdigest()}
     baseline_score = result["models"]["baseline"]["mAP50_95"]
     candidate_score = result["models"]["candidate"]["mAP50_95"]
-    result["eligibleForPromotion"] = all(math.isfinite(value) for metrics in result["models"].values() for key,value in metrics.items() if key != "sha256") and candidate_score >= baseline_score
     result["deltaMap50_95"] = candidate_score - baseline_score
     # 현장 test는 참고용이다. 라벨이 현장 기본 모델의 박스 초안에서 왔으므로 기본 모델에 유리하게 나올 수 있다.
     site = run / "combined-dataset/site.yaml"

@@ -12,7 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * 자동 실행의 평가 이후 단계(후보 등록·배포 요청)를 담당한다. 주기 트리거는 PipelineService의 전역 자동 파이프라인이 맡는다.
  * 등록·배포는 각자 트랜잭션으로 실행해 실패해도 완료된 평가 결과를 되돌리지 않는다.
- * 평가 기준 미달이면 등록하지 않고 멈추며, 현장 적용은 IoT의 명시적 CLI가 수행한다.
+ * 평가 점수와 관계없이 후보로 등록하며, 장치 적용은 장치 배포 정책과 IoT가 결정한다.
  */
 @Component
 @EnableScheduling

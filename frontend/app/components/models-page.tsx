@@ -13,8 +13,8 @@ type Source = "BASE" | "MANUAL" | "AUTO";
 type CatalogModel = Model & { source: Source };
 const tabs: { key: Source; title: string; hint: string }[] = [
   { key: "BASE", title: "베이스 모델", hint: "현장에 처음 배포한 기본 모델(ppe4). 문제가 생기면 이 모델로 되돌립니다." },
-  { key: "MANUAL", title: "수동 파이프라인", hint: "관리자가 만든 파이프라인에서 평가를 통과한 모델입니다." },
-  { key: "AUTO", title: "자동 파이프라인", hint: "매일 자동 파이프라인이 IoT 이미지로 학습해 평가를 통과한 모델입니다." },
+  { key: "MANUAL", title: "수동 파이프라인", hint: "관리자가 만든 파이프라인에서 학습·평가한 모델입니다." },
+  { key: "AUTO", title: "자동 파이프라인", hint: "매일 자동 파이프라인이 학습·평가한 모델입니다." },
 ];
 const stateName: Record<FleetState, string> = { ok: "정상", deploying: "배포 중", failed: "최근 배포 실패", offline: "오프라인" };
 const activeStatus = ["PENDING", "DOWNLOADING", "VALIDATING", "APPLYING"];
@@ -105,7 +105,7 @@ export default function ModelsPage() {
           {t.title} <b>{models.filter(m => m.source === t.key).length}</b></button>)}</div>
         <p className="muted">{tabs.find(t => t.key === tab)?.hint}</p>
         {tab === "BASE" && visible.length === 0 && <p>기본 모델이 아직 후보로 등록되지 않았습니다. <button disabled={busy} onClick={() => void registerBase()}>ppe4 기본 모델 등록</button></p>}
-        {tab !== "BASE" && visible.length === 0 && <p className="muted">평가를 통과한 모델이 없습니다.</p>}
+        {tab !== "BASE" && visible.length === 0 && <p className="muted">등록된 모델이 없습니다.</p>}
         <div className="model-grid">{visible.map(m => { const u = usage(m); return <article key={m.id} className="model-card">
           <h3>{m.name}</h3>
           <dl>

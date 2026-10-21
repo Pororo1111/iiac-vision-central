@@ -148,7 +148,7 @@ public class AutoFpService {
     return id;
   }
 
-  /** DEPLOYED: 장치에 적용된 모델, LATEST: 최근 평가 통과 후보, 없으면 현장 기본 모델. */
+  /** DEPLOYED: 장치에 적용된 모델, LATEST: 최근 등록 후보, 없으면 현장 기본 모델. */
   String base(String policy) {
     if(policy.equals("DEPLOYED")) {
       String deployed=db.deployedModel();

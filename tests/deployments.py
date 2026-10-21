@@ -110,7 +110,7 @@ def main():
         expect(404,lambda:post(admin,f"/training/deployments/{uuid.uuid4()}/cancel",{}))
         (folder/'release/model.pt').write_bytes(b'changed')
         expect(409,lambda:post(admin,'/training/deployments',{'modelId':id,'deviceId':first.id}))
-        print('배포 계약: 인증·CSRF·평가 제한·파일 해시·장치 격리·중복 배포·순차 전이·재시도·활성 해시·실패·롤백·취소·heartbeat 전달 검사 통과')
+        print('배포 계약: 인증·CSRF·평가 전 등록 차단·파일 해시·장치 격리·중복 배포·순차 전이·재시도·활성 해시·실패·롤백·취소·heartbeat 전달 검사 통과')
     finally:
         sql(f"DELETE FROM device_model_policies WHERE device_id IN ('{first.id}','{second.id}');DELETE FROM model_deployments WHERE model_id='{id}';DELETE FROM model_releases WHERE id='{id}';DELETE FROM training_runs WHERE id='{id}';")
         first.cleanup();second.cleanup()
