@@ -1407,3 +1407,39 @@ tr.row-focus td { background: #eef8f6; }
 .collection-badge.base { background:#e8eefb; color:#2f5fb3; margin-left:6px; }
 .wizard-note { padding:10px 12px; border-radius:10px; background:#fff7e6; font-size:13px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 .wizard-note button { padding:5px 10px; }
+
+/* 침입 경광등 상태(통합 관제 상단). 평소 초록, 비작업자 침입이면 빨강, 확인 불가면 모두 꺼짐. */
+.beacon-bar { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 14px; background: white; }
+.beacon-lamps { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 10px; background: #1d2f35; }
+.beacon-lamp { --lamp: #c9d4d8; display: block; width: 14px; height: 14px; border-radius: 50%; background: #4a5a5f; }
+.beacon-lamp.red { --lamp: #e0352b; }.beacon-lamp.yellow { --lamp: #f2b705; }.beacon-lamp.green { --lamp: #22a85a; }
+.beacon-lamp.lit { background: var(--lamp); box-shadow: 0 0 10px var(--lamp), 0 0 2px white inset; }
+.beacon-lamp.red.lit { animation: beacon-blink 1s ease-in-out infinite; }
+.beacon-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.beacon-text strong { font-size: 15px; }.beacon-text span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.beacon-bar.red { border-color: #e0352b; background: #fff1f0; }.beacon-bar.red strong { color: #b8261d; }
+.beacon-bar.green { border-color: #9fd8b5; background: #f1faf4; }.beacon-bar.green strong { color: #157a40; }
+.beacon-bar.yellow { border-color: #f2b705; background: #fff9e6; }.beacon-bar.yellow strong { color: #8a6500; }
+.beacon-text .beacon-lidar { font-size: 12px; }
+.beacon-bar.problem { border-color: #e8c59a; background: #fff8ef; }
+.beacon-off { margin-left: auto; flex: none; font-weight: 700; }
+@keyframes beacon-blink { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .beacon-lamp.red.lit { animation: none; } }
+
+/* 침입 기록 썸네일 격자 */
+.intrusion-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; padding: 4px 24px 20px; }
+.intrusion-tile { display: flex; flex-direction: column; padding: 0; overflow: hidden; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: white; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.intrusion-tile:hover, .intrusion-tile:focus-visible { border-color: var(--teal); box-shadow: 0 8px 22px rgba(16,46,53,.12); transform: translateY(-1px); }
+.intrusion-tile.active { border-color: #e0352b; box-shadow: 0 0 0 2px rgba(224,53,43,.22); }
+.intrusion-thumb { position: relative; display: block; aspect-ratio: 4 / 3; background: #0b2026; }
+.intrusion-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.intrusion-nothumb { position: absolute; inset: 0; display: grid; place-items: center; color: #89a5aa; font-size: 13px; }
+.intrusion-play { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; display: grid; place-items: center; border-radius: 50%; background: rgba(5,20,24,.62); color: white; font-size: 16px; opacity: 0; transition: opacity .15s; }
+.intrusion-tile:hover .intrusion-play, .intrusion-tile:focus-visible .intrusion-play { opacity: 1; }
+.intrusion-state { position: absolute; right: 8px; bottom: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(5,20,24,.72); color: white; font-size: 11px; font-weight: 700; }
+.intrusion-state.active { background: #e0352b; }.intrusion-state.no_end { background: rgba(120,86,30,.85); }
+.intrusion-test { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(184,147,47,.92); color: white; font-size: 11px; font-weight: 700; }
+.intrusion-meta { display: flex; flex-direction: column; gap: 3px; padding: 11px 13px 13px; font-size: 13px; }
+.intrusion-meta strong { font-size: 14px; color: var(--ink); }.intrusion-meta > span:not(.subline) { color: var(--ink); overflow-wrap: anywhere; }
+.filters .intrusion-check { display: flex; flex: none; align-items: center; gap: 8px; height: 36px; font-size: 11px; white-space: nowrap; }
+.filters .intrusion-check input { width: auto; height: auto; }

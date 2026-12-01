@@ -68,14 +68,14 @@ public interface ObservationMapper {
         prompt_version=#{promptVersion},frame_count=#{frameCount},elapsed_ms=#{elapsedMs},has_thumbnail=#{thumbnail},
         frame_source=#{frameSource},people=#{c.people},helmet_present=#{c.helmetPresent},helmet_absent=#{c.helmetAbsent},
         helmet_unknown=#{c.helmetUnknown},vest_present=#{c.vestPresent},vest_absent=#{c.vestAbsent},vest_unknown=#{c.vestUnknown},
-        workers_no_helmet=#{c.workersNoHelmet},fallen=#{c.fallen},details=#{details},lease_token=NULL,lease_until=NULL,finished_at=now()
+        workers_no_helmet=#{c.workersNoHelmet},fallen=#{c.fallen},fire=#{c.fire},smoke=#{c.smoke},details=#{details},lease_token=NULL,lease_until=NULL,finished_at=now()
       WHERE batch_id=#{id}::uuid AND status='RUNNING' AND lease_token=#{token}::uuid""")
   int complete(String id,String token,String status,String summary,String skipReason,String model,String promptVersion,
       Integer frameCount,Integer elapsedMs,boolean thumbnail,String frameSource,Counts c,String details);
   /** 장면 집계(V30). 모든 값이 null이면 집계 없음(이전 구간·생략 구간). */
   record Counts(Integer people,Integer helmetPresent,Integer helmetAbsent,Integer helmetUnknown,Integer vestPresent,
-      Integer vestAbsent,Integer vestUnknown,Integer workersNoHelmet,Integer fallen) {
-    static final Counts NONE=new Counts(null,null,null,null,null,null,null,null,null);
+      Integer vestAbsent,Integer vestUnknown,Integer workersNoHelmet,Integer fallen,Boolean fire,Boolean smoke) {
+    static final Counts NONE=new Counts(null,null,null,null,null,null,null,null,null,null,null);
   }
   @Select("SELECT has_thumbnail FROM observations WHERE batch_id=#{id}::uuid") Boolean hasThumbnail(String id);
 
@@ -108,7 +108,8 @@ public interface ObservationMapper {
   record Segment(String batchId,String deviceId,String cameraId,OffsetDateTime startedAt,OffsetDateTime endedAt,String summary,
       String persons,String recordingId,Double offsetSeconds,boolean hasThumbnail,String frameSource,Integer people,
       Integer helmetPresent,Integer helmetAbsent,Integer helmetUnknown,Integer vestPresent,Integer vestAbsent,Integer vestUnknown,
-      Integer workersNoHelmet,Integer fallen,String details,String recordingSource) {}
+      Integer workersNoHelmet,Integer fallen,Boolean fire,Boolean smoke,String details,String recordingSource,
+      boolean yoloFire,boolean yoloSmoke) {}
 
   @Select("""
       <script>
@@ -117,10 +118,14 @@ public interface ObservationMapper {
             'yoloHelmet',p.yolo_helmet,'yoloVest',p.yolo_vest) ORDER BY p.track_id),'[]'::json)
          FROM observation_persons p WHERE p.batch_id=o.batch_id)::text AS persons,
         r.id::text AS recording_id,extract(epoch FROM o.started_at-r.started_at)::float8 AS offset_seconds,o.has_thumbnail,o.frame_source,
-        o.people,o.helmet_present,o.helmet_absent,o.helmet_unknown,o.vest_present,o.vest_absent,o.vest_unknown,o.workers_no_helmet,o.fallen,o.details,r.source AS recording_source
+        o.people,o.helmet_present,o.helmet_absent,o.helmet_unknown,o.vest_present,o.vest_absent,o.vest_unknown,o.workers_no_helmet,o.fallen,o.fire,o.smoke,o.details,r.source AS recording_source,
+        coalesce(y.fire,false) AS yolo_fire,coalesce(y.smoke,false) AS yolo_smoke
       FROM observations o
       LEFT JOIN LATERAL (SELECT id,started_at,source FROM recordings r WHERE r.device_id=o.device_id AND r.camera_id=o.camera_id
           AND r.started_at &lt;= o.started_at AND r.ended_at &gt; o.started_at ORDER BY r.started_at DESC,r.id LIMIT 1) r ON true
+      LEFT JOIN LATERAL (SELECT bool_or(d->>'cls'='fire') AS fire,bool_or(d->>'cls'='smoke') AS smoke
+          FROM detection_batches db,jsonb_array_elements(db.payload->'frames') fr,jsonb_array_elements(fr->'objects') d
+          WHERE db.batch_id=o.batch_id AND d->>'cls' IN ('fire','smoke')) y ON true
       WHERE o.status='COMPLETED'
       <if test="to != null"> AND o.started_at &lt; #{to}</if>
       <if test="from != null"> AND o.ended_at &gt; #{from}</if>
@@ -139,13 +144,17 @@ public interface ObservationMapper {
           <if test="vest == 'unknown'"> AND o.vest_unknown &gt; 0</if>))
       </if>
       <if test="fallen"> AND o.fallen &gt; 0</if>
+      <if test="fire and smoke"> AND (o.fire OR o.smoke)</if>
+      <if test="fire and !smoke"> AND o.fire</if>
+      <if test="smoke and !fire"> AND o.smoke</if>
       <if test="pattern != null">
         AND (o.summary ILIKE #{pattern} ESCAPE '\\' OR o.details ILIKE #{pattern} ESCAPE '\\' OR EXISTS(SELECT 1 FROM observation_persons p
           WHERE p.batch_id=o.batch_id AND p.evidence ILIKE #{pattern} ESCAPE '\\'))
       </if>
       ORDER BY o.started_at DESC,o.batch_id DESC LIMIT 50
       </script>""")
-  List<Segment> search(String deviceId,String cameraId,OffsetDateTime from,OffsetDateTime to,String helmet,String vest,boolean fallen,String pattern);
+  List<Segment> search(String deviceId,String cameraId,OffsetDateTime from,OffsetDateTime to,String helmet,String vest,boolean fallen,
+      boolean fire,boolean smoke,String pattern);
 
   record Camera(String deviceId,String cameraId,OffsetDateTime firstAt,OffsetDateTime lastAt,int segments) {}
   @Select("""

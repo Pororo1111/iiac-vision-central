@@ -15,6 +15,8 @@ type Filter = {
   vest: State | null;
   text: string | null;
   fallen?: boolean | null;
+  fire?: boolean | null;
+  smoke?: boolean | null;
   /** pending이면 관리자 확인이 필요한 사진(오탐 의심) 목록을 찾는다. */
   review?: "pending" | null;
 };
@@ -36,6 +38,9 @@ type Segment = {
   counts: SceneCounts | null;
   details: string | null;
   clipPath: string | null;
+  /** 화재·연기 YOLO가 이 구간에서 fire·smoke를 검출했는지 */
+  yoloFire: boolean;
+  yoloSmoke: boolean;
 };
 type SceneCounts = {
   people: number;
@@ -47,13 +52,17 @@ type SceneCounts = {
   vestUnknown: number;
   workersNoHelmet: number;
   fallen: number | null;
+  fire: boolean | null;
+  smoke: boolean | null;
 };
 
 /** 장면 집계 한 줄. 0인 미착용 항목은 생략한다. */
 function countLine(c: SceneCounts) {
   const parts = [`사람 ${c.people}`];
+  if (c.fire) parts.push("🔥 불꽃");
+  if (c.smoke) parts.push("⚠ 연기");
   if (c.fallen) parts.push(`⚠ 쓰러짐 ${c.fallen}`);
-  parts.push(`조끼 착용 ${c.vestPresent}`);
+  if (c.people) parts.push(`조끼 착용 ${c.vestPresent}`);
   if (c.helmetAbsent) parts.push(`안전모 미착용 ${c.helmetAbsent}${c.workersNoHelmet ? `(작업자 ${c.workersNoHelmet})` : ""}`);
   if (c.vestAbsent) parts.push(`조끼 미착용 ${c.vestAbsent}`);
   return parts.join(" · ");
@@ -113,12 +122,23 @@ function conditions(f: Filter) {
   if (f.helmet) chips.push(helmetNames[f.helmet]);
   if (f.vest) chips.push(vestNames[f.vest]);
   if (f.fallen) chips.push("쓰러진 사람");
+  if (f.fire && f.smoke) chips.push("불꽃 또는 연기");
+  else if (f.fire) chips.push("불꽃");
+  else if (f.smoke) chips.push("연기");
   if (f.review) chips.push("관리자 확인 필요(오탐 의심)");
   if (f.text) chips.push(`“${f.text}” 포함`);
   return chips;
 }
 
 /** 조건에 맞은 사람의 판정 근거. YOLO 연결 규칙은 present만 만들 수 있으므로 absent 조건은 항상 Gemma 판정이다. */
+/** 불꽃·연기: YOLO 검출과 Gemma 판정이 겹치는지. 둘 다 없으면 null. */
+function hazard(s: Segment) {
+  const yolo = [s.yoloFire && "불꽃", s.yoloSmoke && "연기"].filter(Boolean) as string[];
+  const both = (s.yoloFire && !!s.counts?.fire) || (s.yoloSmoke && !!s.counts?.smoke);
+  if (!yolo.length && !s.counts?.fire && !s.counts?.smoke) return null;
+  return { yolo, both };
+}
+
 function verdict(s: Segment, f: Filter | null) {
   if (!f || (!f.helmet && !f.vest) || !s.matched.length) return null;
   const people = s.persons.filter((p) => s.matched.includes(p.trackId));
@@ -383,7 +403,7 @@ export default function VideoSearchPage() {
               <>
                 <video key={playing.key} ref={video} controls muted playsInline src={playing.segment.clipPath ?? playing.segment.playbackPath ?? undefined}
                   onLoadedMetadata={() => { setPlayError(null); seek(); }} onTimeUpdate={stopAtEnd}
-                  onError={() => setPlayError("녹화를 불러오지 못했습니다. 이 시각의 녹화가 없거나(송출이 꺼져 있던 시각·보존 7일 지남) 재생 서버가 응답하지 않습니다.")} />
+                  onError={() => setPlayError("녹화를 불러오지 못했습니다. 이 시각의 녹화가 없거나(송출이 꺼져 있던 시각·보존 30일 지남) 재생 서버가 응답하지 않습니다.")} />
                 {playError && <p className="vsx-play-error">{playError}</p>}
                 <div className="vsx-player-bar">
                   <strong>
@@ -492,6 +512,15 @@ export default function VideoSearchPage() {
                               녹화 화면 판정
                             </span>
                           )}
+                          {(() => {
+                            const h = hazard(s);
+                            if (!h) return null;
+                            return (
+                              <span className={h.both ? "hit" : undefined} title="화재·연기 YOLO 검출(현장 1차)과 Gemma 장면 판정(중앙 2차)">
+                                {h.both ? "✓ YOLO·Gemma 둘 다 확인" : h.yolo.length ? `YOLO ${h.yolo.join("·")}만 검출` : "Gemma만 확인"}
+                              </span>
+                            );
+                          })()}
                           {s.persons.filter((p) => !s.matched.length || s.matched.includes(p.trackId)).slice(0, 4).map((p) => (
                             <span key={p.trackId} className={s.matched.includes(p.trackId) ? "hit" : undefined} title={p.evidence}>
                               {s.matched.includes(p.trackId) ? "✓ " : ""}
@@ -500,7 +529,7 @@ export default function VideoSearchPage() {
                           ))}
                         </div>
                         {s.counts && (
-                          <p className={`vsx-counts${s.counts.fallen ? " alert" : ""}`} title={`안전모 착용 ${s.counts.helmetPresent} · 미착용 ${s.counts.helmetAbsent} · 판단 불가 ${s.counts.helmetUnknown} / 조끼 착용 ${s.counts.vestPresent} · 미착용 ${s.counts.vestAbsent} · 판단 불가 ${s.counts.vestUnknown}`}>
+                          <p className={`vsx-counts${s.counts.fallen || s.counts.fire || s.counts.smoke ? " alert" : ""}`} title={`안전모 착용 ${s.counts.helmetPresent} · 미착용 ${s.counts.helmetAbsent} · 판단 불가 ${s.counts.helmetUnknown} / 조끼 착용 ${s.counts.vestPresent} · 미착용 ${s.counts.vestAbsent} · 판단 불가 ${s.counts.vestUnknown}`}>
                             {countLine(s.counts)}
                           </p>
                         )}

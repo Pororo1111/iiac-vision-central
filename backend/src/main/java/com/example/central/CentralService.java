@@ -11,9 +11,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CentralService {
   private final CentralMapper mapper;
+  private final IntrusionService intrusions;
 
-  public CentralService(CentralMapper mapper) {
+  public CentralService(CentralMapper mapper, IntrusionService intrusions) {
     this.mapper = mapper;
+    this.intrusions = intrusions;
   }
 
   private void checkDevice(
@@ -34,6 +36,8 @@ public class CentralService {
   public void heartbeat(String id, Heartbeat body) {
     checkDevice(id, body.deviceId(), true);
     mapper.heartbeat(body);
+    if (body.intrusionStates() != null) intrusions.saveStates(id, body.intrusionStates());
+    if (body.signalLight() != null) intrusions.saveSignal(id, body.signalLight());
   }
 
   /** 로그 요청에 대한 응답만 받는다. 같은 요청의 재전송은 저장 없이 성공으로 본다. */

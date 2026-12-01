@@ -161,7 +161,32 @@ public final class Models {
       /** 선택: 현재 IoT 오류 요약(카메라 열기 실패 등). 없으면 null. */
       @Size(max = 500) String lastError,
       /** 선택: IoT API 프로세스 기동 시각(UTC). */
-      OffsetDateTime startedAt) {}
+      OffsetDateTime startedAt,
+      /** 선택(V43): 카메라별 현재 침입 상태. 보내면 목록에 없는 카메라는 판정 안 함으로 본다. 생략하면 이벤트만 쓴다. */
+      @Valid @Size(max = 16) List<IntrusionState> intrusionStates,
+      /** 선택(V44): IoT가 카메라 침입·라이다 stage를 합친 관제실 경광등 색. 생략하면 이전 보고가 30초 뒤 만료된다. */
+      @Valid SignalLight signalLight) {}
+
+  public record SignalLight(
+      @NotBlank @Pattern(regexp = "GREEN|YELLOW|RED") String color,
+      Boolean workersOnly,
+      @Pattern(regexp = "[A-Z_]{1,40}") String reason,
+      @Valid @Size(max = 32) List<SignalSource> sources) {}
+
+  /** stage: 라이다 1(50cm 이하)~3(2m 이하), 0은 감지 없음. 숫자가 작을수록 가깝다. */
+  public record SignalSource(
+      @NotBlank @Pattern(regexp = "INTRUSION|LIDAR") String type,
+      @NotBlank @Size(max = 64) String id,
+      @NotBlank @Pattern(regexp = "[A-Z_]{1,16}") String state,
+      @NotBlank @Pattern(regexp = "GREEN|YELLOW|RED") String color,
+      @Min(0) @Max(3) Integer stage,
+      @Min(0) @Max(360) Integer directionDeg,
+      @Min(0) @Max(100000) Integer distanceMm) {}
+
+  public record IntrusionState(
+      @NotBlank @Size(max = 64) String cameraId,
+      @NotBlank @Size(max = 64) String zoneId,
+      @NotBlank @Pattern(regexp = "INTRUSION|CLEAR|UNKNOWN") String state) {}
 
   public record IncomingEvent(
       @NotNull UUID eventId,

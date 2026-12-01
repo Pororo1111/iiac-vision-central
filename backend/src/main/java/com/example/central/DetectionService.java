@@ -69,16 +69,18 @@ public class DetectionService {
       return true;
     }
     for(Track t:summary.tracks()) db.insertTrack(b,t);
-    // 구간 분석(Gemma) 작업을 같은 트랜잭션에서 등록한다. 사람이 한 번도 탐지되지 않은 구간은 분석하지 않는다.
-    // 장치 배치는 사람이 나온 프레임 수(최대 4)만큼 원본 프레임을 기다린다. 중앙 색인 배치는 원본 프레임이 없다.
-    long personFrames=b.frames().stream().filter(f->f.objects().stream().anyMatch(o->"person".equals(o.cls()))).count();
-    if(personFrames==0) observations.enqueueSkipped(b.batchId().toString(),b.deviceId(),b.cameraId(),start,end,"no_person");
+    // 구간 분석(Gemma) 작업을 같은 트랜잭션에서 등록한다. 사람도 불꽃·연기(fire·smoke)도 탐지되지 않은 구간은 분석하지 않는다.
+    // 장치 배치는 그런 프레임 수(최대 4)만큼 원본 프레임을 기다린다. 중앙 색인 배치는 원본 프레임이 없다.
+    long checkFrames=b.frames().stream().filter(f->f.objects().stream().anyMatch(o->"person".equals(o.cls()) || HAZARDS.contains(o.cls()))).count();
+    if(checkFrames==0) observations.enqueueSkipped(b.batchId().toString(),b.deviceId(),b.cameraId(),start,end,"no_person");
     else observations.enqueue(b.batchId().toString(),b.deviceId(),b.cameraId(),start,end,
-        "IOT".equals(source)?(int)Math.min(MAX_SNAPSHOTS,personFrames):0,SNAPSHOT_WAIT_SECONDS);
+        "IOT".equals(source)?(int)Math.min(MAX_SNAPSHOTS,checkFrames):0,SNAPSHOT_WAIT_SECONDS);
     return false;
   }
 
   // ---- 원본 프레임 ----
+  /** 사람이 없어도 장면 판정을 여는 YOLO 클래스(화재·연기 모델). */
+  static final Set<String> HAZARDS=Set.of("fire","smoke");
   static final int MAX_SNAPSHOTS=4, MAX_SNAPSHOT_BYTES=1024*1024, SNAPSHOT_WAIT_SECONDS=120;
 
   /**

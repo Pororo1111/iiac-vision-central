@@ -87,6 +87,77 @@ heartbeat 응답에 두 필드가 추가된다. 둘 다 요청 후 2분이 지�
 - 다른 장치가 사용한 UUID이면 409. 이벤트 수신은 heartbeat를 대체하지 않습니다.
 - 침입 판정 규칙(2026-10-17 합의, IoT 703bde3 구현·운영 반영, 실제 카메라·중앙 연동 미검증): 작업자가 아닌 사람의 박스가 다각형 영역과 박스 면적의 2% 이상 겹치면 침입이다(이전 발 위치 기준점 방식은 폐지). 작업자는 안전모(신뢰도 0.8 이상) 또는 조끼(0.4 이상)가 사람 박스에 연결된 사람이며, 추적 ID별로 최근 2초 안에 2회·30% 이상 연결되면 작업자가 되고 3초 유지된다. 영역은 라바콘 바닥점 다각형 원래 크기(확장 미적용)이고, 시작은 침입 프레임 2개 연속, 종료는 침입 아님 2초 지속이다. `objectCount`는 작업자를 뺀 침입자 수다. 참고 구현은 `scripts/zone_rules.py`, 테스트는 `tests/test_zone_rules.py`. 중앙 수신 계약은 바뀌지 않는다.
 
+### 침입 기록·침입 경광등 (2026-10-31, V41)
+
+통합 관제의 침입 기록은 침입 시작마다 대표 사진 카드를 격자로 쌓고, 카드를 누르면 그 구간 녹화 클립을 재생한다. 중앙 Mac에 USB로 연결된 경광등(Pico 2 W + 4채널 릴레이, GP20 빨강·GP19 노랑·GP18 초록)은 한 번에 한 색만 켠다: 열린 비작업자 침입이면 빨강, 라이다 1m 이내 접근·판정 불가면 노랑(V44, 아래 관제실 경광등 색 절), 그 밖에는 항상 초록이다(기본 색, 2026-12-01부터 감시 중인 장치가 없을 때·관리자가 끈 원인이 남아 있을 때도 초록. 이전에는 모두 껐다).
+
+| API | 인증 | 동작 |
+|---|---|---|
+| `GET /api/intrusions?deviceId=&from=&to=&includeTest=false&page=0&size=24` | 관리자 세션 | `INTRUSION_START` 최신순 페이지(size 1~60). `includeTest=false`면 테스트 영상 카메라(`INTRUSION_TEST_CAMERAS`, 기본 `test-video*`)를 뺀다 |
+| `GET /api/intrusions/{eventId}/thumbnail` | 관리자 세션 | 침입 시각 ±5초 안에서 가장 가까운 장치 원본 사진(오버레이 없음, JPEG). 없으면 404 `THUMBNAIL_NOT_FOUND` |
+| `GET /api/beacon` | 관리자 세션 | 경광등 상태(아래) |
+| `POST /api/beacon/silence` | 관리자 세션 + CSRF | 관리자 끄기(빨강·노랑): 지금까지 받은 침입 시작과 지금 색이 된 장치 신호·판정 불가는 무시하고, 이후 새 침입 시작이 오거나 장치 색이 바뀌었다 다시 오면 다시 켠다. 끈 원인이 남아 있는 동안은 초록이다(2026-12-01 이전에는 모두 끔) |
+| `POST /internal/ai/beacon/sync` | 워커 Bearer(loopback) | 워커가 `{state(빨강): ON\|OFF\|UNKNOWN, yellow·green(생략 시 UNKNOWN), connected, enabled, port, error, reason}`를 보고하고 `{on(빨강), yellow, green, watching, causes, signals, yellowReason}`를 받는다. 색별 실제 상태가 바뀔 때만 `beacon_log`(`color` RED·YELLOW·GREEN)에 남긴다 |
+
+| 침입 항목 필드 | 의미 |
+|---|---|
+| `startedAt`·`endedAt` | 시작 시각과, 같은 장치·카메라·영역의 다음 침입 이벤트가 `INTRUSION_END`일 때 그 시각(다음이 `START`거나 없으면 null) |
+| `status` | `ENDED`(종료 수신), `ACTIVE`(진행 중: 장치 온라인·RUNNING·최대 유지 시간 이내, 경광등 조건과 같고 제외 카메라도 표시), `NO_END`(종료 기록 없음) |
+| `hasThumbnail`·`test` | 대표 사진 여부, 테스트 영상 카메라(`INTRUSION_TEST_CAMERAS`, 기본 `test-video*`, 경광등 제외 설정과 별개) 여부 |
+| `objectCount` | 작업자를 뺀 침입자 수(IoT 값) |
+
+경광등 켜기 규칙(Spring `IntrusionService`): 장치·카메라·영역마다 최근 침입 이벤트가 `INTRUSION_START`이고, 제외 카메라(`BEACON_EXCLUDE_CAMERAS`, 기본 `test-video*`)가 아니며, 장치가 온라인(30초 이내 수신)이고 `runtimeStatus=RUNNING`이며, 시작을 받은 지 최대 유지 시간(`BEACON_MAX_HOLD_SECONDS`, 기본 300초) 이내이고, 관리자 끄기 뒤에 받은 시작이면 켠다. IoT는 영역 재탐색·사람 검출 꺼짐·결과 끊김 때 END를 보내지 않으므로 최대 유지 시간이 끄는 장치다. 작업자 제외 판정은 IoT가 한다(위 침입 판정 규칙).
+
+heartbeat 카메라별 현재 침입 상태(V43, 선택): `POST /api/iot/heartbeat` 본문에 `intrusionStates: [{cameraId, zoneId, state}]`(최대 16개)를 보낼 수 있다. `state`는 `INTRUSION`(침입 판정 active, START와 같은 디바운스), `CLEAR`(영역 locked·판정 신뢰·침입 아님), `UNKNOWN`(영역 탐색 중·사람 검출 꺼짐·결과 끊김·워커 비정상·감시 일시중지 등 판정 불가)이다. 필드를 보내면 목록에 없는 카메라는 판정 안 함으로 보고 저장된 상태를 지운다(일시중지면 빈 배열). 생략하면 이전 상태를 건드리지 않는다. 마지막으로 필드를 보낸 heartbeat가 30초 이내이고 장치가 온라인·RUNNING이면 경광등은 침입 이벤트와 현재 상태 중 **나중에 받은 신호**를 따른다(heartbeat는 5초 주기라 이벤트보다 늦을 수 있다): START 뒤에 받은 상태가 `INTRUSION`이 아니면 빨강을 끄고, 마지막 이벤트 뒤에 받은 상태가 `INTRUSION`이면 START 전이거나 최대 유지 시간이 지나도 빨강을 켠다(원인 `eventId`는 null). `UNKNOWN` 카메라로는 색을 바꾸지 않는다(V44 이전에는 초록만 껐고, 2026-11-08~10에는 노랑을 켰다. IoT가 카메라를 자주 바꿔 그때마다 잠깐 `UNKNOWN`이 되므로 2026-11-10 뺐다. `GET /api/beacon` `unknown`으로만 표시한다). 필드를 보내지 않는 장치는 START·END·최대 유지 시간 규칙만 쓴다. 잘못된 값은 400 `INVALID_REQUEST`. 침입 이벤트 outbox·START/END 규칙은 그대로다.
+
+`GET /api/beacon` 응답: `on`·`yellow`·`green`(빨강·노랑·초록을 켤지 여부, 하나만 true), `watching`(온라인이고 RUNNING이거나 `signalLight`를 보내는 장치 수), `unknown`(`signalLight`를 보내지 않는 장치의 판정 불가 카메라 있음, 색에는 반영하지 않음), `yellowReason`(노랑 원인 요약), `signals[]`(아래), `state`·`yellowState`·`greenState`(워커가 보드에서 확인한 실제 상태, 워커 보고가 10초 넘게 없으면 `UNKNOWN`), `connected`, `enabled`, `workerAlive`, `port`, `lastError`, `reportedAt`, `silencedAt`·`silencedBy`, `causes[]`(eventId·deviceId·deviceName·cameraId·zoneId·occurredAt·objectCount), `recent[]`(최근 변화 10건, `color` 포함), `maxHoldSeconds`.
+
+호스트 워커 `ai-worker/beacon.py`(dev.py `beacon`): `BEACON_ENABLED=1`일 때만 보드(`BEACON_PORT`, 기본 `/dev/cu.usbmodem*` 첫 번째, 115200bps)를 연다. 보드 펌웨어는 `firmware/pico-beacon/main.py`(beacon-3, 2026-11-08: `RED|YELLOW|GREEN ON|OFF`·`ALL OFF`·`STATUS ALL`→`STATE GREEN=.. RED=.. YELLOW=..`·`VERSION`, 이전 명령 `ON`·`OFF`·`STATUS`는 초록 GP18 호환, GP21은 쓰지 않음)다. `VERSION beacon-3`이 아니면 워커가 '펌웨어 업데이트 필요'로 보고한다. 0.5초마다 보고·적용하고 2초마다 `STATUS ALL`로 확인하며, 한 색만 켜고 끄는 색을 먼저 적용하고, 빨강은 한 번 켜면 최소 3초(`BEACON_MIN_ON_SECONDS`) 유지한다(그동안 노랑·초록은 켜지 않음). 시작·종료(SIGTERM)·보드 재연결 때 모두 끄고, 중앙에 10초 넘게 연결하지 못하면 모두 끈다. 보드가 REPL(`>>>`)에 있으면 소프트 리셋으로 `main.py`를 다시 실행한다. 워커가 비정상 종료(SIGKILL 등)하면 켜진 채로 남을 수 있다(보드에 자체 타임아웃 없음). 빨강이 실제로 켜져 있는 동안만 경보음 `BEACON_SOUND`(기본 `sound/alarm_3.mp3`, 빈 값이면 끔, 파일은 Git 제외)를 중앙 Mac 스피커로 `afplay` 반복 재생하고(재생 사이 `BEACON_SOUND_GAP_SECONDS` 기본 1초), 빨강이 꺼지거나 보드 연결이 끊기면 바로 멈춘다. 노랑·초록은 소리가 없다(2026-11-10).
+
+### 관제실 경광등 색: IoT signalLight (2026-11-08, V44)
+
+IoT(Jetson)는 카메라 침입과 라이다 엣지노드 stage를 합친 관제실 경광등 색을 heartbeat 선택 필드 `signalLight`로 보낸다. 색 판정 규칙(사용자 결정 2026-11-07·08)은 IoT `app/signal_light.py`가 맡는다: 빨강은 카메라 비작업자 침입, 노랑은 라이다 stage 1·2(1m 이내, 단 카메라가 판정 중이고 화면 속 사람이 모두 작업자면 초록)와 판정 불가(라이다·카메라 UNKNOWN, 입력 소스 없음), 그 밖(stage 3·감지 없음)은 초록이고 모든 소스 중 가장 높은 색(빨강 > 노랑 > 초록)이다. 색이 바뀌면 IoT는 5초 주기를 기다리지 않고 최소 1초 간격으로 heartbeat를 앞당긴다. `intrusionStates`와 침입 이벤트는 그대로 보낸다.
+
+```json
+"signalLight": {
+  "color": "YELLOW",
+  "workersOnly": false,
+  "reason": null,
+  "sources": [
+    {"type": "INTRUSION", "id": "usb-0", "state": "CLEAR", "color": "GREEN"},
+    {"type": "LIDAR", "id": "2", "state": "DANGER", "color": "YELLOW", "stage": 1, "directionDeg": 135, "distanceMm": 420}
+  ]
+}
+```
+
+| 필드 | 형식 | 의미 |
+|---|---|---|
+| `color` | 필수, `GREEN`·`YELLOW`·`RED` | IoT가 합친 색 |
+| `workersOnly` | 선택 boolean | 카메라 화면의 사람이 모두 작업자라 라이다 노랑을 초록으로 본 경우 true |
+| `reason` | 선택, `[A-Z_]{1,40}` | 소스가 없을 때 등 사유(예: `NO_SOURCE`). `FALL_IN_ZONE`(2026-11-10): 쓰러진 사람 박스가 감시 영역과 2% 이상 겹쳐 IoT가 `RED`로 정한 경우. 쓰러짐은 별도 소스 항목 없이 색과 이 사유로만 온다 |
+| `sources[]` | 선택, 최대 32개 | 소스별 값. `type` `INTRUSION`(id=카메라)·`LIDAR`(id=노드 번호), `id` 최대 64자, `state` `[A-Z_]{1,16}`(라이다 `NONE`·`DANGER`·`CAUTION`·`SAFE`·`UNKNOWN`, 카메라 `INTRUSION`·`CLEAR`·`UNKNOWN`), `color`, `stage` 0~3(1=50cm 이하, 2=1m 이하, 3=2m 이하, 숫자가 작을수록 가깝다), `directionDeg` 0~360, `distanceMm` 0~100000 |
+
+잘못된 값은 400 `INVALID_REQUEST`(heartbeat 전체가 저장되지 않는다). 생략하면 이전 보고를 건드리지 않고, 30초 넘게 새 보고가 없거나 장치가 오프라인이면 그 장치 색을 쓰지 않는다. 중앙 저장은 `device_signal_lights`(장치당 1행, 같은 색이 이어지면 `since` 유지)다.
+
+중앙 경광등 결정(Spring `IntrusionService.desired`):
+
+| 순서 | 색 | 조건 |
+|---|---|---|
+| 1 | 빨강 | 기존 침입 이벤트·`intrusionStates` 규칙의 열린 침입, 또는 장치 색 `RED`(원인 `eventId` null, 카메라는 빨강 `INTRUSION` 소스 id). 빨강이 제외 카메라(`BEACON_EXCLUDE_CAMERAS`) 침입 소스에서만 왔으면 나머지 소스 중 가장 높은 색으로 낮춘다. 단 `reason` `FALL_IN_ZONE`이면 낮추지 않는다(쓰러짐은 카메라를 알 수 없어 제외 카메라 규칙을 적용하지 못한다) |
+| 2 | 노랑 | 장치 색 `YELLOW`. 노랑이 판정 불가 카메라 소스(`INTRUSION`·`UNKNOWN`)에서만 왔으면 나머지 소스 중 가장 높은 색으로 낮춘다(2026-11-10, IoT 카메라 교체 때마다 잠깐 UNKNOWN). `intrusionStates` `UNKNOWN`도 노랑으로 보지 않는다 |
+| 3 | 초록 | 위가 없을 때 항상(기본 색, 감시 중인 장치가 없거나 관리자가 끈 원인이 남아 있어도 초록, 2026-12-01) |
+| - | 모두 끔 | 경광등 워커 시작·종료·보드 재연결 순간, 중앙에 10초 넘게 연결하지 못할 때(워커 규칙) |
+
+여러 장치는 가장 높은 색 하나로 합친다. `signalLight`를 보내는 장치는 카메라 감시가 멈춰도(`runtimeStatus`가 RUNNING이 아니어도) 장치 색을 쓴다(라이다는 따로 판정되고, 판정 불가는 IoT가 노랑으로 보낸다). 관리자 끄기는 장치 색의 `since`가 끈 시각 이전이면 그 색을 무시하고, 색이 바뀌었다 다시 오면 다시 켠다.
+
+`causes[].kind`(2026-11-10): `INTRUSION`(카메라 비작업자 침입), `FALL`(`FALL_IN_ZONE`, 장치 단위·`cameraId` 빈 값, 첫 원인으로 둔다), `LIDAR`(빨강 라이다 소스, `cameraId`에 노드 번호), `DEVICE`(그 밖의 장치 색 `RED`). 경광등 막대 제목은 첫 원인에 따라 "비작업자 침입"·"감시 영역 안 쓰러짐"·"라이다 근접"·"장치 경고"로 표시하고, `beacon_log` 사유도 같이 남긴다.
+
+`GET /api/beacon`의 `signals[]`: `deviceId`·`deviceName`, `color`(제외 카메라를 반영한 적용 색)·`reported`(IoT가 보낸 색), `workersOnly`, `reason`, `sources[]`, `since`, `reportedAt`, `silenced`. 통합 관제 상단 경광등 막대는 세 색 램프와 노랑 원인, 라이다 노드별 stage·거리·방향을 표시한다.
+
+한계: 라이다와 카메라 좌표는 맞추지 않았다. 노드는 라이다가 멈춰도 HEARTBEAT를 보내므로 라이다 고장이 초록으로 보일 수 있다(IoT 보고). 관제실 깜빡임·소리는 정하지 않았다(화면 램프만 빨강 깜빡임).
+
+클립: 화면은 `GET /api/clips`로 `at=startedAt`, `before=3`, `after=min(117, 침입 길이+5)`(종료 기록이 없으면 20초)를 요청한다. 송출 녹화가 없는 구간(송출하지 않았거나 30일 보존 경과)은 404로 "녹화 없음"을 표시한다.
+
 ### 쓰러짐 이벤트 (2026-10-10, V38)
 
 현장 장치가 포즈 모델과 규칙으로 쓰러짐을 판정한다. 규칙과 검증은 `docs/FALL_DETECTION.md`, 참고 구현은 `scripts/fall_rules.py`에 있다.
@@ -552,6 +623,14 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 - 사람별 판정(`persons`·`observation_persons`)은 v6부터 만들지 않는다(사람 참조 라벨이 없다). 결과의 `persons`·`matched`는 빈 배열이다.
 - 검색 문구 조건(`text`, 질문의 사물·행동 명사)은 요약과 발견 사항을 부분 일치로 찾는다. 결과에 `details`를 더했고 `/video-search` 카드에 목록으로 보인다.
 
+### 화재·연기 판정 (2026-11-10, V45, `segment-v7`·`question-v6`)
+
+- Gemma 장면 판정에 `fire`(불꽃·화염·폭발 섬광이 보임)·`smoke`(연기가 보임) boolean을 더했다(`observations.fire`·`smoke`, 완료 본문 `counts.fire`·`counts.smoke` 선택, 결과 `counts.fire`·`counts.smoke`). V45 이전 구간은 null이라 이 조건으로 찾히지 않는다.
+- 사람이 없는 탐지 배치도 YOLO가 `fire`·`smoke`를 검출한 프레임이 있으면 `no_person`으로 건너뛰지 않고 분석한다. 장치 배치는 사람 또는 불·연기 프레임 수(최대 4)만큼 원본 프레임을 기다린다. 현재 IoT는 화재·연기 모델을 돌리지 않는다(데모 `scripts/fire-search-demo.py`만 Roboflow 공개 모델 검출을 보낸다). 대표 이미지에는 불·연기 박스를 그리지만 Gemma에는 원본만 준다.
+- 검색 결과에 `yoloFire`·`yoloSmoke`(그 배치에 YOLO fire·smoke 검출이 있었는지)를 더했다. `/video-search` 카드는 Gemma 판정과 겹치면 "✓ YOLO·Gemma 둘 다 확인"을 표시한다.
+- 검색 조건 `fire=true`·`smoke=true`(`GET /api/observations/search`, 질문 조건 `filter.fire`·`filter.smoke`): 하나만 있으면 그 값이 true인 구간, 둘 다 있으면 어느 하나라도 true인 구간. 질문 해석은 "화재·불"을 둘 다, "연기만"을 `smoke`만으로 바꾸고 그 표현은 문구 조건으로 쓰지 않는다.
+- 질문 해석은 숫자 시각 없는 시간대(새벽 00:00~06:00, 아침 06:00~09:00, 오전 00:00~12:00, 점심 11:00~14:00, 오후 12:00~18:00, 저녁 18:00~21:00, 밤 21:00~23:59)를 범위로 바꾼다. 이전에는 "새벽"을 06:00~07:00으로 해석했다.
+
 ### 녹화 클립 재생 (2026-10-05)
 
 | API | 인증 | 동작 |
@@ -560,7 +639,7 @@ MediaMTX는 POST `/internal/media/auth` 콜백으로 장치 publish 또는 관�
 
 - MediaMTX 내장 재생 서버(`playback`, 127.0.0.1:9996, 인증은 중앙이 하므로 MediaMTX 인증에서 제외)가 1분 분할 파일을 이어 붙인다. 쓰는 중인 분할도 읽으므로 침입 약 20~25초 뒤부터 재생된다(뒤 20초가 아직 없으면 그만큼 짧은 클립).
 - 송출 지연 보정: 녹화 시각은 중앙 수신 기준이라 장치 시각보다 늦다. `STREAM_LATENCY_MS`(기본 1600)만큼 클립 시작을 늦춘다. 색인 워커의 녹화 등록도 `STREAM_LATENCY_SECONDS`(기본 1.6)를 뺀다. 2026-10-05 침입 3건에서 원본 이미지와 클립 프레임을 대조해 1.2~2.0초(중앙값 1.6초)로 측정했다.
-- MediaMTX 녹화 보존은 7일(`recordDeleteAfter: 168h`)이다. 색인 워커가 만드는 중앙 녹화 사본(`MEDIA_ROOT/recordings`)은 여전히 보존 기한이 없다.
+- MediaMTX 녹화 보존은 30일(`recordDeleteAfter: 720h`, 2026-11-11 7일에서 변경)이다. 색인 워커가 만드는 중앙 녹화 사본(`MEDIA_ROOT/recordings`)은 여전히 보존 기한이 없다.
 - 요청 시작이 녹화 범위 앞이면(송출 시작 직후 장면) MediaMTX가 404를 주므로, 장면이 든 녹화 범위의 시작으로 당겨 그만큼 짧은 클립을 준다. 장면 시각 자체가 녹화 범위 밖이면 404.
 - 검색 결과의 `clipPath`는 MediaMTX 녹화 목록(`/list`)에 그 시각이 있을 때만 준다(검색 한 번에 장치·카메라당 한 번 조회). 없으면 null이고 화면 카드에 "녹화 없음"을 표시한다. 재생 실패 시 플레이어 아래에 이유를 표시한다(2026-10-05 사용자 "클립 재생 안 됨" 신고: 송출이 꺼져 있던 시각과 녹화 시작 직후 구간에도 재생 버튼이 나와 실패했다).
 - 검색 결과에 `clipPath`를 더했다. 파일로 등록한 데모 녹화(`FILE`)가 아닌 구간은 `clipPath`(구간 시작 10초 전부터 30초)로 재생하고, 데모는 기존 `playbackPath`+`offsetSeconds`를 쓴다.

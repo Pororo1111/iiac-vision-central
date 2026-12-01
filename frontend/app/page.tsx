@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   api,
@@ -7,9 +7,9 @@ import {
   authPost,
   csrfJson,
   type Device,
-  type EventPage,
 } from "../lib/api";
 import LiveCamera from "./components/live-camera";
+import { BeaconBar, IntrusionGrid } from "./components/intrusion-grid";
 import SideNav from "./components/side-nav";
 import Link from "next/link";
 import { monitoringState, runtimeNames } from "../lib/device-status";
@@ -24,29 +24,11 @@ function timestamp(value: string | null) {
       })
     : "수신 전";
 }
-const eventNames: Record<string, string> = {
-  INTRUSION_START: "침입 시작",
-  INTRUSION_END: "침입 종료",
-};
-const eventBadges: Record<string, string> = {
-  INTRUSION_START: "warning",
-  INTRUSION_END: "success",
-};
 export default function Dashboard() {
   const router = useRouter();
   const [user, setUser] = useState("");
   const [devices, setDevices] = useState<Device[]>([]);
-  const [events, setEvents] = useState<EventPage>({
-    items: [],
-    total: 0,
-    page: 0,
-    size: 20,
-  });
-  const [deviceId, setDeviceId] = useState("");
-  const [type, setType] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [page, setPage] = useState(0);
+  const [intrusionTotal, setIntrusionTotal] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [lastUpdate, setLastUpdate] = useState<string | null>(null);
@@ -54,6 +36,7 @@ export default function Dashboard() {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [liveDevice, setLiveDevice] = useState<Device | null>(null);
   const [monitoringBusy, setMonitoringBusy] = useState("");
+  const unauthorized = useCallback(() => router.replace("/login"), [router]);
   async function requestMonitoring(d: Device, action: "PAUSE" | "RESUME") {
     const verb = action === "PAUSE" ? "중지" : "재개";
     if (!window.confirm(`${d.name}의 감시를 ${verb}할까요? IoT가 다음 heartbeat(최대 약 5초)에 반영합니다.`)) return;
@@ -92,23 +75,9 @@ export default function Dashboard() {
     const controller = new AbortController();
     async function load() {
       try {
-        if (from && to && new Date(from) > new Date(to)) {
-          setError("조회 시작 시각은 종료 시각보다 빨라야 합니다.");
-          return;
-        }
-        // 쓰러짐 이벤트는 모델 정확도가 낮아 통합 관제에 표시하지 않는다(영상 검색 대화에서만 조회).
-        const params = new URLSearchParams({ page: String(page), size: "20", intrusionOnly: "true" });
-        if (deviceId) params.set("deviceId", deviceId);
-        if (type) params.set("type", type);
-        if (from) params.set("from", new Date(from).toISOString());
-        if (to) params.set("to", new Date(to).toISOString());
-        const [d, e] = await Promise.all([
-          api<Device[]>("/devices", { signal: controller.signal }),
-          api<EventPage>(`/events?${params}`, { signal: controller.signal }),
-        ]);
+        const d = await api<Device[]>("/devices", { signal: controller.signal });
         if (active) {
           setDevices(d);
-          setEvents(e);
           setLastUpdate(new Date().toISOString());
           setError("");
         }
@@ -135,7 +104,7 @@ export default function Dashboard() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [user, deviceId, type, from, to, page, refresh, router]);
+  }, [user, refresh, router]);
   async function logout() {
     setLogoutBusy(true);
     try {
@@ -209,6 +178,7 @@ export default function Dashboard() {
               {error}
             </p>
           )}
+          <BeaconBar onUnauthorized={unauthorized} />
           <section className="metrics" aria-label="장치 요약">
             <article>
               <p>
@@ -242,13 +212,13 @@ export default function Dashboard() {
             </article>
             <article>
               <p>
-                조회 이벤트 <span>↗</span>
+                침입 기록 <span>↗</span>
               </p>
               <strong>
-                {events.total.toLocaleString()}
+                {intrusionTotal.toLocaleString()}
                 <small>건</small>
               </strong>
-              <span className="metric-caption">현재 검색 조건 기준</span>
+              <span className="metric-caption">아래 침입 기록 조회 조건 기준</span>
             </article>
           </section>
           <section className="panel" id="devices">
@@ -357,148 +327,7 @@ export default function Dashboard() {
               )}
             </div>
           </section>
-          <section className="panel" id="events">
-            <div className="panel-heading">
-              <div>
-                <h2>현장 이벤트</h2>
-                <p>침입 시작·종료와 쓰러짐 감지·해제 기록입니다.</p>
-              </div>
-              <span className="small-label">EVENT LOG</span>
-            </div>
-            <div className="filters">
-              <label>
-                장치
-                <select
-                  value={deviceId}
-                  onChange={(e) => {
-                    setDeviceId(e.target.value);
-                    setPage(0);
-                  }}
-                >
-                  <option value="">전체 장치</option>
-                  {devices.map((d) => (
-                    <option value={d.deviceId} key={d.deviceId}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                이벤트
-                <select
-                  value={type}
-                  onChange={(e) => {
-                    setType(e.target.value);
-                    setPage(0);
-                  }}
-                >
-                  <option value="">전체 이벤트</option>
-                  <option value="INTRUSION_START">침입 시작</option>
-                  <option value="INTRUSION_END">침입 종료</option>
-                </select>
-              </label>
-              <label>
-                시작 시각
-                <input
-                  type="datetime-local"
-                  value={from}
-                  onChange={(e) => {
-                    setFrom(e.target.value);
-                    setPage(0);
-                  }}
-                />
-              </label>
-              <label>
-                종료 시각
-                <input
-                  type="datetime-local"
-                  value={to}
-                  onChange={(e) => {
-                    setTo(e.target.value);
-                    setPage(0);
-                  }}
-                />
-              </label>
-              <button
-                className="reset-filter"
-                onClick={() => {
-                  setDeviceId("");
-                  setType("");
-                  setFrom("");
-                  setTo("");
-                  setPage(0);
-                }}
-              >
-                초기화
-              </button>
-            </div>
-            <div className="table-scroll" aria-busy={loading}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>발생 시각</th>
-                    <th>이벤트</th>
-                    <th>장치</th>
-                    <th>카메라 / 영역</th>
-                    <th>객체 수</th>
-                    <th>수신 시각</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {events.items.map((e) => (
-                    <tr key={e.eventId}>
-                      <td className="tabular">{timestamp(e.occurredAt)}</td>
-                      <td>
-                        <span className={`badge ${eventBadges[e.type] ?? "neutral"}`}>
-                          {eventNames[e.type] ?? e.type}
-                        </span>
-                      </td>
-                      <td className="mono">{e.deviceId}</td>
-                      <td>
-                        {e.cameraId}
-                        <span className="subline">{e.zoneId || "카메라 전체"}</span>
-                      </td>
-                      <td>{e.objectCount}개</td>
-                      <td className="tabular">{timestamp(e.receivedAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!events.items.length && (
-                <div className="empty">
-                  <span className="empty-icon" aria-hidden="true">
-                    ◎
-                  </span>
-                  <strong>
-                    {loading
-                      ? "이벤트를 불러오는 중…"
-                      : "조회된 이벤트가 없습니다."}
-                  </strong>
-                  <p>새로운 이벤트가 도착하면 여기에 표시됩니다.</p>
-                </div>
-              )}
-            </div>
-            <div className="pagination">
-              <span>
-                총 {events.total.toLocaleString()}건 · {page + 1} /{" "}
-                {Math.max(1, Math.ceil(events.total / 20))} 페이지
-              </span>
-              <div>
-                <button
-                  disabled={page === 0 || loading}
-                  onClick={() => setPage((v) => v - 1)}
-                >
-                  ← 이전
-                </button>
-                <button
-                  disabled={(page + 1) * 20 >= events.total || loading}
-                  onClick={() => setPage((v) => v + 1)}
-                >
-                  다음 →
-                </button>
-              </div>
-            </div>
-          </section>
+          <IntrusionGrid devices={devices} onUnauthorized={unauthorized} onTotal={setIntrusionTotal} />
           <footer className="page-footer">
             FIELD CONTROL{" "}
             <span>모든 시각은 접속 기기의 현지 시간으로 표시됩니다.</span>

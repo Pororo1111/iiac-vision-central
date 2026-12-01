@@ -63,7 +63,7 @@ public class ObservationService {
       @NotNull @Min(0) @Max(500) Integer helmetAbsent,@NotNull @Min(0) @Max(500) Integer helmetUnknown,
       @NotNull @Min(0) @Max(500) Integer vestPresent,@NotNull @Min(0) @Max(500) Integer vestAbsent,
       @NotNull @Min(0) @Max(500) Integer vestUnknown,@NotNull @Min(0) @Max(500) Integer workersNoHelmet,
-      @Min(0) @Max(500) Integer fallen) {}
+      @Min(0) @Max(500) Integer fallen,Boolean fire,Boolean smoke) {}
   public record Failure(@NotBlank String leaseToken,@NotBlank @Size(max=500) String error) {}
 
   @Transactional
@@ -117,7 +117,7 @@ public class ObservationService {
         || k.workersNoHelmet()>Math.min(k.vestPresent(),k.helmetAbsent()))) throw error(HttpStatus.BAD_REQUEST,"INVALID_COUNTS");
     if(k!=null && k.fallen()!=null && k.fallen()>k.people()) throw error(HttpStatus.BAD_REQUEST,"INVALID_COUNTS");
     var counts=k==null?Counts.NONE:new Counts(k.people(),k.helmetPresent(),k.helmetAbsent(),k.helmetUnknown(),k.vestPresent(),
-        k.vestAbsent(),k.vestUnknown(),k.workersNoHelmet(),k.fallen());
+        k.vestAbsent(),k.vestUnknown(),k.workersNoHelmet(),k.fallen(),k.fire(),k.smoke());
     if(db.complete(batch,c.leaseToken(),c.status(),completed?c.summary().strip():null,completed?null:c.skipReason(),c.model(),
         c.promptVersion(),c.frameCount(),c.elapsedMs(),image!=null,c.frameSource(),counts,
         completed && c.details()!=null && !c.details().isBlank()?c.details().strip():null)!=1) throw error(HttpStatus.CONFLICT,"LEASE_LOST");
@@ -171,11 +171,11 @@ public class ObservationService {
   /** 검색 조건. null은 조건 없음. from/to가 비면 그쪽 기간 제한이 없다(둘 다 비면 전체 기간). */
   public record Filter(@Pattern(regexp=ID) String deviceId,@Pattern(regexp=ID) String cameraId,OffsetDateTime from,OffsetDateTime to,
       @Pattern(regexp="present|absent|unknown") String helmet,@Pattern(regexp="present|absent|unknown") String vest,
-      @Size(max=100) String text,Boolean fallen,@Pattern(regexp="pending") String review) {}
+      @Size(max=100) String text,Boolean fallen,@Pattern(regexp="pending") String review,Boolean fire,Boolean smoke) {}
   public record Person(String trackId,String helmet,String vest,String evidence,String yoloHelmet,String yoloVest) {}
   public record SegmentView(String batchId,String deviceId,String cameraId,OffsetDateTime startedAt,OffsetDateTime endedAt,
       String summary,List<Person> persons,List<String> matched,String recordingId,Double offsetSeconds,String playbackPath,
-      String thumbnailPath,String frameSource,SceneCounts counts,String details,String clipPath) {}
+      String thumbnailPath,String frameSource,SceneCounts counts,String details,String clipPath,boolean yoloFire,boolean yoloSmoke) {}
 
   public Filter normalize(Filter f) {
     OffsetDateTime to=f.to()==null?null:DetectionService.utc(f.to());
@@ -183,7 +183,8 @@ public class ObservationService {
     if(from!=null && to!=null && !to.isAfter(from)) throw error(HttpStatus.BAD_REQUEST,"INVALID_RANGE");
     String text=f.text()==null || f.text().isBlank()?null:f.text().strip();
     return new Filter(blank(f.deviceId()),blank(f.cameraId()),from,to,blank(f.helmet()),blank(f.vest()),text,
-        Boolean.TRUE.equals(f.fallen())?Boolean.TRUE:null,blank(f.review()));
+        Boolean.TRUE.equals(f.fallen())?Boolean.TRUE:null,blank(f.review()),
+        Boolean.TRUE.equals(f.fire())?Boolean.TRUE:null,Boolean.TRUE.equals(f.smoke())?Boolean.TRUE:null);
   }
   static String blank(String v) { return v==null || v.isBlank()?null:v; }
 
@@ -192,7 +193,8 @@ public class ObservationService {
     String pattern=f.text()==null?null:"%"+f.text().replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";
     List<SegmentView> out=new ArrayList<>();
     Map<String,List<MediaPlayback.Range>> recorded=new HashMap<>();
-    for(var s:db.search(f.deviceId(),f.cameraId(),f.from(),f.to(),f.helmet(),f.vest(),Boolean.TRUE.equals(f.fallen()),pattern)) {
+    for(var s:db.search(f.deviceId(),f.cameraId(),f.from(),f.to(),f.helmet(),f.vest(),Boolean.TRUE.equals(f.fallen()),
+        Boolean.TRUE.equals(f.fire()),Boolean.TRUE.equals(f.smoke()),pattern)) {
       List<Person> persons=json.readValue(s.persons(),new TypeReference<List<Person>>(){});
       // 조건에 맞은 사람을 결과 화면에서 강조한다. 문구 조건만 있으면 강조하지 않는다.
       List<String> matched=f.helmet()==null && f.vest()==null ? List.of() : persons.stream()
@@ -202,7 +204,8 @@ public class ObservationService {
           s.recordingId(),s.offsetSeconds(),s.recordingId()==null?null:"/api/recordings/"+s.recordingId()+"/video",
           s.hasThumbnail()?"/api/observations/"+s.batchId()+"/thumbnail":null,s.frameSource(),
           s.people()==null?null:new SceneCounts(s.people(),s.helmetPresent(),s.helmetAbsent(),s.helmetUnknown(),s.vestPresent(),
-              s.vestAbsent(),s.vestUnknown(),s.workersNoHelmet(),s.fallen()),s.details(),clipPath(s,recorded)));
+              s.vestAbsent(),s.vestUnknown(),s.workersNoHelmet(),s.fallen(),s.fire(),s.smoke()),s.details(),clipPath(s,recorded),
+          s.yoloFire(),s.yoloSmoke()));
     }
     return out;
   }

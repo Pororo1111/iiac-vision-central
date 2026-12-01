@@ -45,8 +45,9 @@ public class ObservationController {
       @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
       @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to,
       @RequestParam(required=false) String helmet,@RequestParam(required=false) String vest,@RequestParam(required=false) String text,
-      @RequestParam(required=false) Boolean fallen) {
-    var filter=new Filter(deviceId,cameraId,from,to,helmet,vest,text,fallen,null);
+      @RequestParam(required=false) Boolean fallen,@RequestParam(required=false) Boolean fire,
+      @RequestParam(required=false) Boolean smoke) {
+    var filter=new Filter(deviceId,cameraId,from,to,helmet,vest,text,fallen,null,fire,smoke);
     if((deviceId!=null && !deviceId.matches(ObservationService.ID)) || (cameraId!=null && !cameraId.matches(ObservationService.ID))
         || (helmet!=null && !ObservationService.STATES.contains(helmet)) || (vest!=null && !ObservationService.STATES.contains(vest))
         || (text!=null && text.length()>100))

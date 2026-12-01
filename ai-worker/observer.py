@@ -22,18 +22,19 @@ import fp_memory
 from worker import OLLAMA, ROOT, TOKEN, api, encoded, ollama
 
 MODEL = 'gemma4:12b'
-SEGMENT_PROMPT = 'segment-v6'
+SEGMENT_PROMPT = 'segment-v7'
 # 원본 프레임이 오지 않아 송출 녹화(장치 오버레이 포함)에서 뽑은 경우. 장치가 그린 박스·글자를 근거로 쓰지 말라고 덧붙인다.
-OVERLAY_PROMPT = 'segment-v6-overlay'
+OVERLAY_PROMPT = 'segment-v7-overlay'
 FINDINGS = 6  # 대화 검색용으로 저장하는 발견 사항 최대 수
 # 모델이 쓰는 집계. 안전모 집계는 작업자(조끼 착용자)만 센다. 저장 시 workersNoHelmet = helmetAbsent.
 COUNT_KEYS = ['people', 'fallen', 'vestPresent', 'vestAbsent', 'vestUnknown', 'helmetPresent', 'helmetAbsent', 'helmetUnknown']
 OVERLAY_NOTE = ('\n주의: 이 프레임은 장치 송출 화면이라 장치가 그린 박스·클래스 이름·배너가 있을 수 있습니다. '
                 '그려진 박스·글자는 판정 근거로 쓰지 말고 사람의 실제 모습만 보세요.')
-QUESTION_PROMPT = 'question-v5'
+QUESTION_PROMPT = 'question-v6'
 FRAMES = 4
 DARK = 12  # 표본 프레임 평균 밝기가 모두 이보다 낮으면 분석하지 않는다.
 STATES = ['present', 'absent', 'unknown']
+HAZARD_COLORS = {'fire': (255, 120, 40), 'smoke': (200, 205, 215)}  # 대표 이미지의 화재·연기 박스 색
 KST = timezone(timedelta(hours=9))
 
 SEGMENT_SYSTEM = (
@@ -49,9 +50,12 @@ SEGMENT_SYSTEM = (
     'helmetPresent·helmetAbsent·helmetUnknown은 작업자(vestPresent)만 셉니다. 작업자가 아닌 사람의 안전모는 세지 마세요. 세 값의 합은 vestPresent 이하입니다. '
     '안전모: 작업자의 머리가 보이고 안전모를 쓰고 있으면 착용, 머리가 보이는데 안전모가 없으면 미착용, 가림·흐림·작은 크기·머리가 화면 밖이면 판단 불가입니다. '
     '손에 들고 있는 안전모는 착용이 아닙니다. '
-    'summary: 장소, 사람들의 자세와 행동, 작업 내용을 한국어 2~3문장으로 쓰고, 쓰러진 사람이 있으면 반드시 적으세요. '
+    '사람이 없는 장면도 있습니다. 사람이 없으면 인원 값은 모두 0입니다. '
+    'fire: 프레임에 불꽃·화염·폭발 섬광이 보이면 true. 조명·햇빛·모니터 빛·주황색 물체는 불이 아닙니다. '
+    'smoke: 연기(불이나 장비에서 나는 흰·회색·검은 연기, 실내에 퍼진 연기)가 보이면 true. 김·먼지·안개·흐린 화질과 구분하세요. '
+    'summary: 장소, 사람들의 자세와 행동, 작업 내용을 한국어 2~3문장으로 쓰고, 쓰러진 사람·불·연기가 있으면 반드시 적으세요. '
     'findings: 나중에 관리자가 대화로 검색할 수 있게, 눈에 띄는 사실을 짧은 한국어 문장으로 최대 6개 쓰세요. '
-    '사람의 자세·위치·옷차림·보호구, 하는 일, 장비·사물(사다리, 공구, 콘, 차량 등), 위험해 보이는 상황을 구체적으로 씁니다. '
+    '사람의 자세·위치·옷차림·보호구, 하는 일, 장비·사물(사다리, 공구, 콘, 차량 등), 불·연기의 위치와 번지는 모습, 위험해 보이는 상황을 구체적으로 씁니다. '
     '예: "오른쪽 기둥 앞 작업자가 흰 안전모와 파란 조끼를 착용하고 벽면을 점검함", "바닥에 누워 움직이지 않는 사람 1명". '
     'YOLO 참고 집계는 틀릴 수 있으며, 탐지되지 않았다는 사실만으로 미착용이라고 하지 마세요. '
     '사람의 이름·소속·신원은 자막에 보여도 절대 쓰지 마세요. '
@@ -62,8 +66,12 @@ QUESTION_SYSTEM = (
     '영상 내용을 추측하거나 질문에 직접 답하지 마세요. 검색은 시스템이 합니다. '
     'helmet(안전모)·vest(조끼): 안 쓴/미착용/없는 → absent, 쓴/착용한 → present, 확인 안 되는/불명 → unknown, 언급 없으면 any. '
     'fallen: 쓰러진/넘어진/누워 있는/사고 난 사람을 찾는 질문이면 true, 아니면 false. '
+    'fire: 불·화재·불꽃·화염·폭발을 찾는 질문이면 true. smoke: 연기·화재를 찾는 질문이면 true(화재는 fire와 smoke 모두 true). 아니면 false. '
+    '연기만 찾으면(예: "연기가 보인 장면만") fire=false·smoke=true, 불꽃만 찾으면 fire=true·smoke=false입니다. 이어지는 질문에서도 같습니다. '
     'day: 질문의 날짜를 YYYY-MM-DD로(오늘·어제는 아래 날짜 사용), 없으면 빈 문자열. 질문에 날짜·시간 표현이 없으면 전체 기간 검색이므로 분석된 영상 날짜로 채우지 마세요. '
     'startTime·endTime: 24시간제 HH:MM(초가 있으면 HH:MM:SS). 오후·저녁·밤 N시는 N+12시(저녁 7시 → 19:00), 오전·아침 N시는 N시. 시간이 하나면 startTime만 쓰고, 질문에 시각 표현이 없으면(예: "오늘"만 있음) 둘 다 빈 문자열. '
+    '숫자 시각 없이 시간대만 있으면 새벽 00:00~06:00, 아침 06:00~09:00, 오전 00:00~12:00, 점심 11:00~14:00, 오후 12:00~18:00, '
+    '저녁 18:00~21:00, 밤 21:00~23:59로 startTime·endTime을 모두 쓰세요. '
     'approximate: "쯤", "경", "무렵"처럼 대략적인 시각이면 true. '
     'text: 장면 설명에서 찾을 구체적인 사물·장소·행동 명사 하나(예: 모니터, 복도, 장비, 대화). '
     '사람·작업자·인물·장면·영상처럼 모든 장면에 해당하는 말이나 보호구·시간 조건만 있으면 빈 문자열. '
@@ -75,7 +83,9 @@ QUESTION_SYSTEM = (
     'reply: 해석한 조건을 한국어 한 문장으로 설명하세요.')
 GENERIC_TEXT = {'사람', '작업자', '인물', '장면', '영상', '모습', '사람들', '작업자들',
                 # 쓰러짐은 fallen 조건으로 찾는다. 문구 조건으로도 넣으면 요약 표현이 다른 구간을 놓친다.
-                '쓰러짐', '쓰러진', '쓰러진 사람', '넘어진', '넘어진 사람', '누운', '누워 있는', '누워있는', '사고'}
+                '쓰러짐', '쓰러진', '쓰러진 사람', '넘어진', '넘어진 사람', '누운', '누워 있는', '누워있는', '사고',
+                # 불·연기도 fire·smoke 조건으로 찾는다.
+                '불', '화재', '불꽃', '화염', '폭발', '연기', '불이나 연기', '화재 장면', '연기 장면'}
 # 질문에 이런 표현이 없으면 기간 조건을 쓰지 않는다(전체 기간). 모델이 분석된 영상 날짜로 채우는 경우를 막는다.
 TIME_WORDS = re.compile(r'오늘|어제|그제|그저께|엊그제|이번|지난|저번|최근|요일|주말|아침|오전|오후|점심|낮|저녁|밤|새벽|자정|정오'
                         r'|\d+\s*(년|월|일|시|분|초)|\d{1,2}:\d{2}|\d{4}-\d{1,2}|\d{1,2}/\d{1,2}')
@@ -174,6 +184,10 @@ def parse_segment(response):
     counts['vestPresent'] = max(counts['vestPresent'], counts['helmetPresent'] + counts['helmetAbsent'] + counts['helmetUnknown'])
     counts['people'] = max(counts['people'], counts['vestPresent'] + counts['vestAbsent'] + counts['vestUnknown'], counts['fallen'])
     counts['workersNoHelmet'] = counts['helmetAbsent']
+    for key in ('fire', 'smoke'):
+        if not isinstance(result.get(key), bool):
+            raise InvalidOutput('화재·연기 형식 오류')
+        counts[key] = result[key]
     if not isinstance(findings, list) or not all(isinstance(f, str) for f in findings):
         raise InvalidOutput('발견 사항 형식 오류')
     if not isinstance(screen, list) or not all(isinstance(t, str) for t in screen):
@@ -196,12 +210,12 @@ def question_schema(cameras):
         'approximate': {'type': 'boolean'},
         'helmet': {'type': 'string', 'enum': STATES + ['any']},
         'vest': {'type': 'string', 'enum': STATES + ['any']},
-        'fallen': {'type': 'boolean'},
+        'fallen': {'type': 'boolean'}, 'fire': {'type': 'boolean'}, 'smoke': {'type': 'boolean'},
         'text': {'type': 'string'},
         'review': {'type': 'boolean'}, 'unsupported': {'type': 'boolean'},
         'reply': {'type': 'string'}},
-        'required': ['deviceId', 'cameraId', 'day', 'startTime', 'endTime', 'approximate', 'helmet', 'vest', 'fallen', 'text',
-                     'review', 'unsupported', 'reply'],
+        'required': ['deviceId', 'cameraId', 'day', 'startTime', 'endTime', 'approximate', 'helmet', 'vest', 'fallen', 'fire', 'smoke',
+                     'text', 'review', 'unsupported', 'reply'],
         'additionalProperties': False}
 
 
@@ -248,15 +262,16 @@ def filter_from(result, now, mentioned=''):
             'from': begin.isoformat() if begin else None, 'to': finish.isoformat() if finish else None}
     # 관리자 확인이 필요한 사진(오탐 의심)은 구간 검색이 아니라 검토 대기 목록이다. 장치·카메라·기간만 남긴다.
     if result.get('review') is True:
-        return {**base, 'helmet': None, 'vest': None, 'fallen': None, 'text': None, 'review': 'pending'}
+        return {**base, 'helmet': None, 'vest': None, 'fallen': None, 'fire': None, 'smoke': None, 'text': None, 'review': 'pending'}
     return {**base, 'helmet': blank(result.get('helmet')), 'vest': blank(result.get('vest')),
             'fallen': True if result.get('fallen') is True else None,
+            'fire': True if result.get('fire') is True else None, 'smoke': True if result.get('smoke') is True else None,
             'text': None if not text or text in GENERIC_TEXT else text, 'review': None}
 
 
 def previous(filter_):
     """이전 조건을 Gemma 응답과 같은 모양(한국 시간 날짜·시각)으로 보여 준다."""
-    shown = {k: v for k, v in filter_.items() if k in ('deviceId', 'cameraId', 'helmet', 'vest', 'fallen', 'text', 'review')}
+    shown = {k: v for k, v in filter_.items() if k in ('deviceId', 'cameraId', 'helmet', 'vest', 'fallen', 'fire', 'smoke', 'text', 'review')}
     if filter_.get('from') and filter_.get('to'):
         begin, finish = (iso_seconds(filter_[k]).astimezone(KST) for k in ('from', 'to'))
         shown['day'] = f'{begin:%Y-%m-%d}'
@@ -316,9 +331,10 @@ def answer_question(job):
 def segment_schema():
     properties = {'screenText': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 20}, 'summary': {'type': 'string'}}
     properties.update({k: {'type': 'integer', 'minimum': 0} for k in COUNT_KEYS})
+    properties.update(fire={'type': 'boolean'}, smoke={'type': 'boolean'})
     properties['findings'] = {'type': 'array', 'items': {'type': 'string'}, 'maxItems': FINDINGS}
     return {'type': 'object', 'properties': properties,
-            'required': ['screenText', 'summary'] + COUNT_KEYS + ['findings'], 'additionalProperties': False}
+            'required': ['screenText', 'summary'] + COUNT_KEYS + ['fire', 'smoke', 'findings'], 'additionalProperties': False}
 
 
 def snapshot_frames(job):
@@ -375,6 +391,17 @@ def annotate(job, frames):
             size = max(11, round(h * 0.035))
             line = max(1, round(h / 300))
             for o in near[1]:
+                # 화재·연기 모델 검출은 대표 이미지에만 그린다(Gemma 입력에는 그리지 않음).
+                if o['cls'] in HAZARD_COLORS:
+                    x1, y1, x2, y2 = o['box']
+                    color = HAZARD_COLORS[o['cls']]
+                    draw.rectangle([x1 * w, y1 * h, x2 * w, y2 * h], outline=color, width=line * 2)
+                    label = f"{o['cls']} {o['score']:.2f}"
+                    lw, lh = round(size * 0.62 * len(label)) + 6, size + 4
+                    top = max(0, y1 * h - lh)
+                    draw.rectangle([x1 * w, top, x1 * w + lw, top + lh], fill=color)
+                    draw.text((x1 * w + 3, top + 2), label, fill=(0, 0, 0), font_size=size)
+                    refs.append(o['cls'])
                 if o['cls'] == 'person' and o.get('trackId'):
                     x1, y1, x2, y2 = o['box']
                     draw.rectangle([x1 * w, y1 * h, x2 * w, y2 * h], outline=(255, 214, 0), width=line)
@@ -436,7 +463,7 @@ def analyze_segment(job):
         instruction = (f"원본 프레임 {len(raw)}장(시간순, " + ', '.join(f'+{t:.1f}s' for t, _ in frames) + ').' +
                        ('\n' + hint if hint else '') +
                        (OVERLAY_NOTE if source == 'RECORDING' else '') +
-                       '\n사람들의 자세(쓰러짐)를 먼저 확인하고, 인원 집계(안전모는 작업자만), 장면 요약, 검색용 발견 사항을 반환하세요.')
+                       '\n사람들의 자세(쓰러짐)와 불·연기를 먼저 확인하고, 인원 집계(안전모는 작업자만), 장면 요약, 검색용 발견 사항을 반환하세요.')
         # 재시도는 같은 오답을 되풀이하지 않게 온도와 seed를 바꾼다.
         retry = job.get('attempt', 1) > 1
         response = gemma({
@@ -454,7 +481,7 @@ def analyze_segment(job):
             **base, 'status': 'COMPLETED', 'summary': summary[:2000], 'persons': [], 'counts': counts, 'details': details[:2000],
             'frameCount': len(raw), 'elapsedMs': int((time.monotonic() - began) * 1000),
             'thumbnail': thumbnail(annotated, shown)})
-        print('구간 분석 완료', job['batchId'], job['startedAt'], source, f'{time.monotonic() - began:.1f}s', f"사람 {counts['people']} 쓰러짐 {counts['fallen']} 작업자 {counts['vestPresent']} 안전모 {counts['helmetPresent']}/{counts['helmetAbsent']}/{counts['helmetUnknown']} 발견 {len(findings)}",
+        print('구간 분석 완료', job['batchId'], job['startedAt'], source, f'{time.monotonic() - began:.1f}s', f"사람 {counts['people']} 쓰러짐 {counts['fallen']} 불 {counts['fire']} 연기 {counts['smoke']} 작업자 {counts['vestPresent']} 안전모 {counts['helmetPresent']}/{counts['helmetAbsent']}/{counts['helmetUnknown']} 발견 {len(findings)}",
               f'이름 가림 {masked}' if masked else '', flush=True)
     except OllamaDown as exc:
         print('분석 모델 연결 실패, 대기열로 되돌림', job['batchId'], str(exc), flush=True)

@@ -25,3 +25,6 @@ docs/IOT_SESSION_HANDOFF.md
 
 # Next.js가 dev/build/typegen 때마다 다시 만드는 파일
 next-env.d.ts
+
+# 경광등 경보음(출처 미확인)은 로컬에만 둔다.
+sound/

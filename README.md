@@ -44,6 +44,9 @@ python3 scripts/dev.py start
 # 상태 / 종료
 python3 scripts/dev.py status
 python3 scripts/dev.py stop
+# 로그인(부팅 후 FileVault 잠금 해제) 때 자동 시작 등록 / 해제
+python3 scripts/autostart.py install
+python3 scripts/autostart.py uninstall
 ```
 
 접속은 `http://localhost:8200`, 수집 현황은 `/training-data`입니다. 기존 Tailscale HTTPS 9443 주소도 같은 로컬 서버로 연결됩니다. 관리자 계정은 `.env`를 사용하며 출력·커밋하지 않습니다. 프론트엔드는 Next.js 개발 서버, API는 Spring Boot, DB는 로컬 PostgreSQL 55432로 실행합니다. `.artifacts/local-dev/`에 개발 DB·이미지·로그를 보존합니다. Docker/Colima는 시작하지 않습니다.
@@ -67,6 +70,8 @@ python3 scripts/dev.py stop
 | `MEDIA_HOST` | `<central-ip>` | RTMP·WebRTC ICE 바인딩 주소 |
 
 `9443`, `9444`는 tailnet 전용 Tailscale Serve입니다. RTMP publish는 기존 장치 토큰으로 인증하고, 관리자 read 토큰은 카메라 보기 요청마다 새로 발급합니다. `/internal/media/auth`는 외부 Nginx 경로에서 공개하지 않습니다.
+
+침입 경광등: 중앙 Mac에 USB로 연결한 Pico 2 W + 4채널 릴레이 보드(펌웨어 `firmware/pico-beacon/main.py` beacon-3, GP20 빨강·GP19 노랑·GP18 초록. `mpremote connect <포트> fs cp firmware/pico-beacon/main.py :main.py` 후 리셋)를 `dev.py`의 `beacon` 프로세스(`ai-worker/beacon.py`)가 제어합니다. `.env`에 `BEACON_ENABLED=1`을 두면 보드를 열고, 포트는 `BEACON_PORT`(비우면 `/dev/cu.usbmodem*` 첫 번째)입니다. 한 번에 한 색만 켭니다. 평소에는 초록, 작업자가 아닌 사람의 침입이 열려 있으면 빨강, IoT가 보낸 라이다 1m 이내 접근이나 판정 불가는 노랑(V44 `signalLight`, 빨강 > 노랑 > 초록)입니다. 종료 신호·장치 오프라인·최대 유지 시간(기본 5분)·관리자 `끄기`로 빨강을 끕니다. 감시 중인 장치가 없으면 모두 끕니다. 기본은 테스트 영상 카메라(`test-video*`)로는 켜지 않습니다(`BEACON_EXCLUDE_CAMERAS`). 규칙은 `docs/API.md` 침입 기록·침입 경광등 절과 관제실 경광등 색 절, 검증은 `tests/beacon.py`(실행 전 beacon 프로세스를 멈추면 보드를 건드리지 않음)입니다. 빨강이 켜져 있는 동안만 `sound/alarm_3.mp3`(`BEACON_SOUND`, Git 제외)를 중앙 Mac 스피커로 반복 재생합니다.
 
 로컬 DB는 이전 Docker 볼륨과 분리되어 있습니다. 이전 검증 데이터는 Docker를 다시 기동할 때 migration으로 정리하며, 중지된 볼륨을 이미 삭제했다고 간주하지 않습니다. 상세 실행·동작은 [AI 파이프라인 문서](docs/AI_PIPELINE.md)를 참고하세요. 기존 아래 Docker 관련 명령은 운영 구성 참고용입니다.
 
@@ -141,7 +146,7 @@ CENTRAL_TEST_URL=http://localhost:8200 .venv/bin/python tests/labeling.py
 현재 연결은 Tailscale Serve HTTPS 9443 → 로컬 Next.js 8200 → `/api/**` Spring Boot 8201입니다. 영상 연결은 HTTPS 9444 → MediaMTX 8889입니다. TLS는 Tailscale Serve가 종료합니다.
 
 - 기존 Serve 설정 확인: `tailscale serve status`.
-- 재부팅 후에는 로컬 개발 프로세스를 `python3 scripts/dev.py start`로 실행합니다. Ollama와 모델도 별도 준비해야 합니다.
+- 재부팅 후 자동 시작: `python3 scripts/autostart.py install`이 LaunchAgent `~/Library/LaunchAgents/local.central-server.plist`를 등록합니다. FileVault가 켜져 있어 부팅만으로는 실행되지 않고, 사용자가 로그인하면 Tailscale 주소(`MEDIA_HOST`)를 최대 10분 기다린 뒤 `dev.py start`를 실행합니다(실패 시 30초 간격 3회). 기록은 `.artifacts/local-dev/autostart.log`입니다. 서비스를 띄운 뒤 끝나는 일회성 작업이라 실행 중 죽은 프로세스를 다시 살리지는 않습니다. Ollama는 로그인 항목의 Ollama 앱이 띄웁니다.
 - `scripts/expose-tailscale.py`는 Docker Compose를 시작하는 이전 운영 구성용 스크립트이므로 현재 로컬 개발에서는 실행하지 않습니다.
 - `dev.py`는 실행 환경에서 `COOKIE_SECURE=false`를 사용합니다. 이는 Tailscale HTTPS 접속에도 동일하며 운영의 Secure 쿠키 설정과 구분합니다.
 - 기존 Gradio 443·IoT 8443 Serve 설정은 보존합니다. 현재 IoT 접속 안내는 위 IP 주소를 사용합니다. 전체 `serve reset`이나 Funnel 공개 설정을 사용하지 않습니다.

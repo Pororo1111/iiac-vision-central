@@ -109,6 +109,8 @@ def start(env):
         launch('indexer', [python, '-u', str(ROOT / 'ai-worker/stream_indexer.py')], ROOT)
         # 자동 파이프라인: 정해진 시각에 오탐 의심 사진을 Claude 헤드리스로 판별해 보강 데이터셋·기억을 만든다.
         launch('autofp', [python, '-u', str(ROOT / 'ai-worker/auto_fp.py')], ROOT)
+        # 침입 경광등: 열린 비작업자 침입이면 USB Pico 릴레이 보드를 켠다(BEACON_ENABLED=1일 때만 보드를 연다).
+        launch('beacon', [python, '-u', str(ROOT / 'ai-worker/beacon.py')], ROOT)
     print('로컬 개발 서버: http://localhost:8200 / AI 학습: http://localhost:8200/ai-training')
 
 
