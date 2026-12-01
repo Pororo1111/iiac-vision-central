@@ -4,8 +4,8 @@
   최대 유지 시간 초과, 관리자 끄기 이전 시작은 제외한다. POST /api/beacon/silence는 CSRF가 필요하다.
 - POST /internal/ai/beacon/sync: 워커 Bearer, 상태 변화만 beacon_log에 남긴다.
 - GET /api/intrusions: 시작·종료 짝(ENDED·ACTIVE·NO_END), 테스트 카메라 제외 옵션, 대표 사진(±5초 원본)과 /thumbnail.
-- heartbeat signalLight(V44): 장치 색 RED·YELLOW·GREEN을 한 색으로 합치고(빨강 > 노랑 > 초록), 관리자 끄기·30초 만료·입력 검증,
-  signalLight를 보내지 않는 장치의 판정 불가 카메라는 노랑.
+- heartbeat signalLight(V44): 장치 색 RED·YELLOW·GREEN을 한 색으로 합치고(빨강 > 노랑 > 초록), 관리자 끄기(색·사유 변화 시 해제)·30초 만료·입력 검증,
+  판정 불가 카메라는 노랑으로 보지 않고 `unknown`으로만 표시.
 
 경광등 상태는 전역 하나라 실행 중인 ai-worker/beacon.py가 실제 보드를 켤 수 있다. 실행 전에 beacon 워커를 멈추면 보드를
 건드리지 않는다(테스트는 /api/beacon의 켤지 여부만 본다). 끝나면 끄기 시각과 검증 장치를 되돌린다.
@@ -278,6 +278,33 @@ class Beacon(unittest.TestCase):
             self.heartbeat('RUNNING', light={**fall, 'sources': [
                 {'type': 'INTRUSION', 'id': 'test-video-0', 'state': 'INTRUSION', 'color': 'RED'}]})
             self.assertEqual([g['color'] for g in self.mine(self.view())], ['RED'])
+
+        # 관리자 끄기 뒤 같은 RED가 이어지는 중 침입 → FALL_IN_ZONE으로 reason이 바뀌면 since가 갱신되어 다시 빨강이 켜진다
+        self.heartbeat('RUNNING', light=red)
+        self.assertEqual(self.admin.call('POST', '/beacon/silence', None, self.admin.csrf())[0], 200)
+        view = self.view()
+        self.assertTrue(self.mine(view)[0]['silenced'])
+        self.assertEqual([c for c in view['causes'] if c['deviceId'] == self.fixture.id], [])
+        self.heartbeat('RUNNING', light=fall)
+        view = self.view()
+        self.assertFalse(self.mine(view)[0]['silenced'])
+        self.assertEqual((view['on'], view['green']), (True, False))
+        mine = [c for c in view['causes'] if c['deviceId'] == self.fixture.id]
+        self.assertEqual([(c['kind'], c['cameraId']) for c in mine], [('FALL', '')])
+
+        # 빈 reason은 null로 정규화되어 400이 나지 않고, null ↔ "" 전환 시 since도 유지된다
+        self.heartbeat('RUNNING', light={'color': 'GREEN', 'reason': '', 'sources': []})
+        mine_sig = self.mine(self.view())[0]
+        self.assertIsNone(mine_sig['reason'])
+        green_since = mine_sig['since']
+        self.heartbeat('RUNNING', light={'color': 'GREEN', 'sources': []})
+        self.assertEqual(self.mine(self.view())[0]['since'], green_since)
+
+        # 향후 IoT가 sources에 FALL 타입을 함께 보내도 거부하지 않고 FALL 원인(카메라 포함)으로 처리한다
+        self.heartbeat('RUNNING', light={'color': 'RED', 'reason': 'FALL_IN_ZONE', 'sources': [
+            {'type': 'FALL', 'id': 'usb-0', 'state': 'FALL', 'color': 'RED'}]})
+        mine = [c for c in self.view()['causes'] if c['deviceId'] == self.fixture.id]
+        self.assertEqual([(c['kind'], c['cameraId']) for c in mine], [('FALL', 'usb-0')])
 
         # 관리자 끄기: 지금 노랑은 끄고(기본 초록), 색이 바뀌었다 다시 노랑이 되면 다시 켠다
         self.heartbeat('RUNNING', light={'color': 'YELLOW', 'reason': 'NO_SOURCE', 'sources': []})

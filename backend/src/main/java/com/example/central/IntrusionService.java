@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class IntrusionService {
+  private static final Logger log = LoggerFactory.getLogger(IntrusionService.class);
   static final Duration ONLINE=Duration.ofSeconds(30);
   static final Duration WORKER_ALIVE=Duration.ofSeconds(10);
   final IntrusionMapper db;
@@ -194,7 +197,7 @@ public class IntrusionService {
       if(!"YELLOW".equals(src.color()) || ignored(src)) continue;
       if("LIDAR".equals(src.type()) && src.stage()!=null && src.stage()>0)
         return "라이다 "+src.id()+" stage "+src.stage()+(src.distanceMm()==null?"":String.format(" %.2fm",src.distanceMm()/1000.0));
-      return "판정 불가 "+("LIDAR".equals(src.type())?"라이다 ":"카메라 ")+src.id()+"("+src.state()+")";
+      return "판정 불가 "+("LIDAR".equals(src.type())?"라이다 ":"FALL".equals(src.type())?"쓰러짐 ":"카메라 ")+src.id()+"("+src.state()+")";
     }
     return v.reason()==null?"장치 "+v.deviceId()+" 노랑":"판정 불가 "+v.deviceId()+"("+v.reason()+")";
   }
@@ -221,18 +224,20 @@ public class IntrusionService {
     boolean silencedOpen=causes.size()<open.size();
     for(var v:signals) {
       if(!"RED".equals(v.color()) || v.silenced()) continue;
-      boolean added=false;
-      // 쓰러짐은 카메라를 알 수 없어 장치 단위 원인으로 앞에 둔다(관제 화면은 첫 원인을 표시)
-      if(FALL_IN_ZONE.equals(v.reason())) {
-        causes.add(0,new Cause("FALL",null,v.deviceId(),v.deviceName(),"","",v.since(),0));
-        added=true;
-      }
+      boolean added=false,fallAdded=false;
       for(var src:v.sources()) {
         if(!"RED".equals(src.color()) || "INTRUSION".equals(src.type()) && excluded(src.id())) continue;
-        String kind="LIDAR".equals(src.type())?"LIDAR":"INTRUSION";
+        String kind=switch(src.type()) { case "LIDAR"->"LIDAR"; case "FALL"->"FALL"; default->"INTRUSION"; };
         if(causes.stream().noneMatch(c->c.deviceId().equals(v.deviceId()) && c.kind().equals(kind) && c.cameraId().equals(src.id()))) {
-          causes.add(new Cause(kind,null,v.deviceId(),v.deviceName(),src.id(),"",v.since(),0));
+          var cause=new Cause(kind,null,v.deviceId(),v.deviceName(),src.id(),"",v.since(),0);
+          if("FALL".equals(kind)) { causes.add(0,cause); fallAdded=true; }
+          else causes.add(cause);
         }
+        added=true;
+      }
+      // 쓰러짐은 별도 소스 없이 reason FALL_IN_ZONE만으로 올 수 있으므로 장치 단위 원인으로 앞에 둔다(관제 화면은 첫 원인을 표시)
+      if(!fallAdded && FALL_IN_ZONE.equals(v.reason())) {
+        causes.add(0,new Cause("FALL",null,v.deviceId(),v.deviceName(),"","",v.since(),0));
         added=true;
       }
       if(!added && causes.stream().noneMatch(c->c.deviceId().equals(v.deviceId())))
@@ -254,11 +259,16 @@ public class IntrusionService {
     return new Desired(on,yellow,green,watching,!unknowns.isEmpty(),causes,signals,yellow?yellowReason:null);
   }
 
-  /** heartbeat signalLight 저장(V44). */
+  /** heartbeat signalLight 저장(V44). 빈 reason은 null로 정규화하고 색·사유 변화 시 로그를 남긴다. */
   @Transactional
   public void saveSignal(String deviceId,Models.SignalLight light) {
     var src=light.sources()==null?List.<Models.SignalSource>of():light.sources();
-    db.upsertSignal(deviceId,light.color(),Boolean.TRUE.equals(light.workersOnly()),light.reason(),json.writeValueAsString(src));
+    String reason=light.reason()==null || light.reason().isBlank()?null:light.reason();
+    SignalPrev prev=db.upsertSignal(deviceId,light.color(),Boolean.TRUE.equals(light.workersOnly()),reason,json.writeValueAsString(src));
+    if(prev==null || !light.color().equals(prev.color()) || !Objects.equals(reason,prev.reason())) {
+      log.info("signalLight {} {}({}) -> {}({}) sources={}",deviceId,
+          prev==null?null:prev.color(),prev==null?null:prev.reason(),light.color(),reason,src.size());
+    }
   }
 
   /** 워커 보고. state·yellow·green: 보드에서 확인한 빨강·노랑·초록 실제 상태. reason: 워커가 끈 이유(시작·종료·연결 끊김 등, 선택). */
@@ -291,7 +301,7 @@ public class IntrusionService {
 
   static String label(Cause c) {
     return switch(c.kind()) {
-      case "FALL"->"영역 안 쓰러짐 "+c.deviceId();
+      case "FALL"->"영역 안 쓰러짐 "+c.deviceId()+(c.cameraId().isEmpty()?"":"/"+c.cameraId());
       case "LIDAR"->"라이다 "+c.deviceId()+"/"+c.cameraId()+" 근접";
       case "DEVICE"->"장치 빨강 "+c.deviceId();
       default->"침입 "+c.deviceId()+"/"+c.cameraId()+(c.eventId()==null?"(현재 상태)":"");

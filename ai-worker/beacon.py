@@ -221,7 +221,10 @@ class Worker:
             return
         port = find_port()
         if not port:
-            self.error = '경광등 보드(USB 시리얼)를 찾을 수 없음'
+            msg = '경광등 보드(USB 시리얼)를 찾을 수 없음'
+            if self.error != msg:
+                log(msg)
+            self.error = msg
             self.retry_at = time.monotonic() + self.backoff
             self.backoff = min(self.backoff * 2, 10.0)
             return

@@ -134,10 +134,10 @@ IoT(Jetson)는 카메라 침입과 라이다 엣지노드 stage를 합친 관제
 |---|---|---|
 | `color` | 필수, `GREEN`·`YELLOW`·`RED` | IoT가 합친 색 |
 | `workersOnly` | 선택 boolean | 카메라 화면의 사람이 모두 작업자라 라이다 노랑을 초록으로 본 경우 true |
-| `reason` | 선택, `[A-Z_]{1,40}` | 소스가 없을 때 등 사유(예: `NO_SOURCE`). `FALL_IN_ZONE`(2026-11-10): 쓰러진 사람 박스가 감시 영역과 2% 이상 겹쳐 IoT가 `RED`로 정한 경우. 쓰러짐은 별도 소스 항목 없이 색과 이 사유로만 온다 |
-| `sources[]` | 선택, 최대 32개 | 소스별 값. `type` `INTRUSION`(id=카메라)·`LIDAR`(id=노드 번호), `id` 최대 64자, `state` `[A-Z_]{1,16}`(라이다 `NONE`·`DANGER`·`CAUTION`·`SAFE`·`UNKNOWN`, 카메라 `INTRUSION`·`CLEAR`·`UNKNOWN`), `color`, `stage` 0~3(1=50cm 이하, 2=1m 이하, 3=2m 이하, 숫자가 작을수록 가깝다), `directionDeg` 0~360, `distanceMm` 0~100000 |
+| `reason` | 선택, `""` 또는 `[A-Z_]{1,40}` | 소스가 없을 때 등 사유(예: `NO_SOURCE`). 빈 문자열은 `null`로 정규화한다. `FALL_IN_ZONE`(2026-11-10): 쓰러진 사람 박스가 감시 영역과 2% 이상 겹쳐 IoT가 `RED`로 정한 경우. 쓰러짐은 별도 소스 항목 없이 색과 이 사유로만 오거나 `FALL` 소스와 함께 올 수 있다 |
+| `sources[]` | 선택, 최대 32개 | 소스별 값. `type` `INTRUSION`(id=카메라)·`LIDAR`(id=노드 번호)·`FALL`(id=카메라, 선택), `id` 최대 64자, `state` `[A-Z_]{1,16}`(라이다 `NONE`·`DANGER`·`CAUTION`·`SAFE`·`UNKNOWN`, 카메라 `INTRUSION`·`CLEAR`·`UNKNOWN`), `color`, `stage` 0~3(1=50cm 이하, 2=1m 이하, 3=2m 이하, 숫자가 작을수록 가깝다), `directionDeg` 0~360, `distanceMm` 0~100000 |
 
-잘못된 값은 400 `INVALID_REQUEST`(heartbeat 전체가 저장되지 않는다). 생략하면 이전 보고를 건드리지 않고, 30초 넘게 새 보고가 없거나 장치가 오프라인이면 그 장치 색을 쓰지 않는다. 중앙 저장은 `device_signal_lights`(장치당 1행, 같은 색이 이어지면 `since` 유지)다.
+잘못된 값은 400 `INVALID_REQUEST`(heartbeat 전체가 저장되지 않으며 서버 경고 로그에 필드·사유를 남긴다). 생략하면 이전 보고를 건드리지 않고, 30초 넘게 새 보고가 없거나 장치가 오프라인이면 그 장치 색을 쓰지 않는다. 중앙 저장은 `device_signal_lights`(장치당 1행, 같은 색과 같은 `reason`이 이어지면 `since` 유지, 색 또는 `reason`이 바뀌면 `since` 갱신 및 서버 로그 기록)다.
 
 중앙 경광등 결정(Spring `IntrusionService.desired`):
 

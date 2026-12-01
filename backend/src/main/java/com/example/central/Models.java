@@ -170,12 +170,12 @@ public final class Models {
   public record SignalLight(
       @NotBlank @Pattern(regexp = "GREEN|YELLOW|RED") String color,
       Boolean workersOnly,
-      @Pattern(regexp = "[A-Z_]{1,40}") String reason,
+      @Pattern(regexp = "|[A-Z_]{1,40}") String reason,
       @Valid @Size(max = 32) List<SignalSource> sources) {}
 
   /** stage: 라이다 1(50cm 이하)~3(2m 이하), 0은 감지 없음. 숫자가 작을수록 가깝다. */
   public record SignalSource(
-      @NotBlank @Pattern(regexp = "INTRUSION|LIDAR") String type,
+      @NotBlank @Pattern(regexp = "INTRUSION|LIDAR|FALL") String type,
       @NotBlank @Size(max = 64) String id,
       @NotBlank @Pattern(regexp = "[A-Z_]{1,16}") String state,
       @NotBlank @Pattern(regexp = "GREEN|YELLOW|RED") String color,

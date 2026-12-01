@@ -112,13 +112,19 @@ public interface IntrusionMapper {
   List<Reported> reported(OffsetDateTime since);
 
   // ── heartbeat 관제실 경광등 색(V44) ─────────────────────
-  /** 같은 색이 이어지면 since를 유지한다. */
-  @Insert("INSERT INTO device_signal_lights(device_id,color,workers_only,reason,sources,since,reported_at)"
+  /** 같은 색·사유가 이어지면 since를 유지하고, 색이나 사유가 바뀌면 since를 갱신한다. 변경 전 색·사유를 돌려준다. */
+  record SignalPrev(String color,String reason) {}
+  @Select("WITH prev AS (SELECT color,reason FROM device_signal_lights WHERE device_id=#{deviceId}),"
+      + " up AS (INSERT INTO device_signal_lights(device_id,color,workers_only,reason,sources,since,reported_at)"
       + " VALUES(#{deviceId},#{color},#{workersOnly},#{reason},CAST(#{sources} AS jsonb),now(),now())"
       + " ON CONFLICT(device_id) DO UPDATE SET reported_at=now(),workers_only=excluded.workers_only,reason=excluded.reason,"
-      + " sources=excluded.sources,since=CASE WHEN device_signal_lights.color=excluded.color THEN device_signal_lights.since ELSE now() END,"
-      + " color=excluded.color")
-  void upsertSignal(String deviceId,String color,boolean workersOnly,String reason,String sources);
+      + " sources=excluded.sources,"
+      + " since=CASE WHEN device_signal_lights.color=excluded.color"
+      + " AND device_signal_lights.reason IS NOT DISTINCT FROM excluded.reason"
+      + " THEN device_signal_lights.since ELSE now() END,"
+      + " color=excluded.color RETURNING device_id)"
+      + " SELECT p.color,p.reason FROM up LEFT JOIN prev p ON true")
+  SignalPrev upsertSignal(String deviceId,String color,boolean workersOnly,String reason,String sources);
 
   /** 온라인 장치의 30초 이내 보고(RUNNING은 묻지 않는다: 카메라 감시가 멈춰도 라이다는 판정할 수 있고, IoT가 판정 불가를 노랑으로 보낸다). */
   record Signal(String deviceId,String deviceName,String color,boolean workersOnly,String reason,String sources,
