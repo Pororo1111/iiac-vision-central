@@ -70,14 +70,26 @@ public interface FpCheckMapper {
       WHERE id=#{id}::uuid AND review_status='PENDING'""")
   int review(String id,String status,String removed,String user,String datasetName,String datasetSplit,Integer datasetBoxes);
   @Select("SELECT count(*)::int FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='val'") int approvedVal();
+  @Select("SELECT count(*)::int FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='train'") int approvedTrain();
 
   // ---- 누적 데이터셋 ----
-  record SplitCounts(int train,int val,int boxes) {}
+  record SplitCounts(int train,int val,int boxes,int trainBoxes) {}
   @Select("""
       SELECT count(*) FILTER (WHERE dataset_split='train')::int AS train,count(*) FILTER (WHERE dataset_split='val')::int AS val,
-        coalesce(sum(dataset_boxes),0)::int AS boxes
+        coalesce(sum(dataset_boxes),0)::int AS boxes,
+        coalesce(sum(dataset_boxes) FILTER (WHERE dataset_split='train'),0)::int AS train_boxes
       FROM fp_checks WHERE review_status='APPROVED' AND dataset_name IS NOT NULL""")
   SplitCounts datasetCounts();
+  record DatasetEntry(String id,String datasetName,String datasetSplit,int datasetBoxes) {}
+  /** split 불균형 복구 대상 1건. train→val은 박스가 적은 순, val→train은 박스가 많은 순으로 고른다. */
+  @Select("""
+      <script>SELECT id::text,dataset_name,dataset_split,coalesce(dataset_boxes,0)::int AS dataset_boxes
+      FROM fp_checks WHERE review_status='APPROVED' AND dataset_name IS NOT NULL AND dataset_split=#{split}
+      ORDER BY <choose><when test="preferBoxes">coalesce(dataset_boxes,0) DESC</when><otherwise>coalesce(dataset_boxes,0) ASC</otherwise></choose>,
+        reviewed_at DESC NULLS LAST,id DESC LIMIT 1</script>""")
+  DatasetEntry pickForMove(String split,boolean preferBoxes);
+  @Update("UPDATE fp_checks SET dataset_split=#{split} WHERE id=#{id}::uuid AND review_status='APPROVED'")
+  int updateSplit(String id,String split);
   @Select("SELECT dataset_name FROM fp_checks WHERE review_status='APPROVED' AND dataset_name IS NOT NULL") List<String> datasetNames();
   @Select("SELECT id::text FROM external_datasets WHERE url=#{url} ORDER BY created_at LIMIT 1 FOR UPDATE") String externalId(String url);
   @Insert("""
@@ -85,8 +97,8 @@ public interface FpCheckMapper {
       VALUES(gen_random_uuid(),#{url},'admin','fp',1,'READY',#{name},#{yaml},
         '["person","safety_vest","traffic_cone","hard_hat"]'::jsonb,'[0,1,2,3]'::jsonb,#{counts}::jsonb,now(),now())""")
   void insertExternal(String url,String name,String yaml,String counts);
-  @Update("UPDATE external_datasets SET counts=#{counts}::jsonb,yaml_path=#{yaml},finished_at=now() WHERE id=#{id}::uuid")
-  void updateExternal(String id,String yaml,String counts);
+  @Update("UPDATE external_datasets SET status=#{status},error=#{error},counts=#{counts}::jsonb,yaml_path=#{yaml},finished_at=now() WHERE id=#{id}::uuid")
+  void updateExternal(String id,String status,String yaml,String counts,String error);
 
   // ---- 관리자 조회 ----
   record Item(String id,String batchId,String deviceId,String cameraId,OffsetDateTime capturedAt,String status,String reviewStatus,

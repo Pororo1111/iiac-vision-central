@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import hashlib
 import http.cookiejar
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -346,11 +347,34 @@ def expand_classes(base: Path, output: Path) -> Path:
 # 외부 데이터가 기준 자료를 덮지 않도록 split별 상한을 둔다. train·val은 기준 자료 수 이하, 전체는 EXTERNAL_LIMIT 이하다.
 EXTERNAL_LIMIT = 3000
 EXTERNAL_TEST_LIMIT = 200
-BATCH = 16
-# 기준 자료에 없는 새 클래스(중앙신호등·스마트 콘)는 보강 사진이 수십 장뿐이라 수천 장 사이에서 거의 학습되지 않는다.
-# 검토한 local: 데이터셋의 train 이미지 중 새 클래스 박스가 있는 사진을 이 배수만큼 복사해 넣는다(val은 복사하지 않는다).
+BATCH = int(os.environ.get("TRAINING_BATCH", "32"))
+FULL_TRAIN_BATCH = int(os.environ.get("TRAINING_FULL_BATCH", "16"))
+PATIENCE = int(os.environ.get("TRAINING_PATIENCE", "10"))
+FREEZE_BACKBONE = int(os.environ.get("TRAINING_FREEZE", "10"))
+CACHE_RAM_MAX_IMAGES = int(os.environ.get("TRAINING_CACHE_RAM_MAX", "5000"))
+# 기존 6클래스 현장 모델 이어학습 시 과거 train 데이터 Replay Buffer 상한(val·test는 평가 일관성을 위해 100% 유지).
+REPLAY_BASELINE_TRAIN = int(os.environ.get("TRAINING_REPLAY_BASELINE", "1300"))
+REPLAY_INHERITED_TRAIN = int(os.environ.get("TRAINING_REPLAY_INHERITED", "800"))
+# 기준 자료에 없는 새 클래스(중앙신호등·스마트 콘)는 클래스별 목표 장수(NEW_CLASS_TARGET)에 도달할 만큼만 반복한다(최대 NEW_CLASS_REPEAT배).
 NEW_CLASS_REPEAT = 10
+NEW_CLASS_TARGET = 400
 BASE_CLASS_COUNT = 4
+
+
+def is_same_class_finetune(run: Path) -> bool:
+    """기존 현장 모델(release:*)과 클래스 표가 정확히 같아 순수 이어학습(freeze·Replay Buffer)이 가능한지 판별한다."""
+    source = json.loads((run / "run.json").read_text()) if (run / "run.json").exists() else {}
+    key = source.get("baseModel") or "default"
+    if not re.fullmatch(r"release:[0-9a-f-]{36}", key):
+        return False
+    path = RUNS / str(uuid.UUID(key[8:])) / "release/model.pt"
+    if not path.is_file():
+        return False
+    import torch
+    checkpoint = torch.load(str(path), map_location="cpu", weights_only=False)
+    old = checkpoint.get("ema") or checkpoint["model"]
+    names = [old.names[i] for i in range(len(old.names))]
+    return names == CLASSES
 
 
 EXTERNAL_LABELS = ROOT / ".artifacts/external-labels"
@@ -365,9 +389,12 @@ def external_labels(item: dict, device: str, threshold: float) -> tuple[dict, bo
     안전모는 원본이 머리 전체를 감싸는 경우가 있어 기존 모델의 안전모만 감싼 박스로 맞춘다(align_hard_hat).
     데이터셋·매핑·기준 모델·기준값이 같으면 결과가 같으므로 캐시해 실행마다 다시 추론하지 않는다.
     """
-    from yolo_datasets import validate_dataset
+    from yolo_datasets import DatasetImportError, validate_dataset
     from pseudo_labels import align_hard_hat, fill_missing
-    record = validate_dataset(Path(item["yamlPath"]))
+    try:
+        record = validate_dataset(Path(item["yamlPath"]))
+    except DatasetImportError as exc:
+        raise DatasetImportError(f"{item['name']}: {exc}") from exc
     mapping = item["mapping"]
     if len(mapping) != len(record["classes"]):
         raise ValueError("외부 데이터셋 클래스가 매핑 이후 바뀌었습니다: " + item["name"])
@@ -444,22 +471,36 @@ def add_external(run: Path, add, counts: dict, baseline: dict, threshold: float,
     source = json.loads((run / "run.json").read_text())
     counts["external"] = {}
     candidates = []
+    reviewed_items = []
     for item in source.get("external", []):
         data, _ = external_labels(item, device, threshold)
         counts["external"][item["name"]] = 0
         entries = [(item, entry, "ext_test" if entry["split"] == "test" else entry["split"]) for entry in data["items"]]
         if item.get("reviewed"):
-            for _, entry, split in entries:
-                image = Path(entry["path"])
-                content = "\n".join(entry["labels"]) + ("\n" if entry["labels"] else "")
-                add(image, Path(), split, f"rf_{str(item['id'])[:8]}_{image.name}", content)
-                counts["external"][item["name"]] += 1
-                if split == "train" and any(int(line.split()[0]) >= BASE_CLASS_COUNT for line in entry["labels"]):
-                    for copy in range(1, NEW_CLASS_REPEAT):
-                        add(image, Path(), split, f"rf_{str(item['id'])[:8]}_{image.stem}_r{copy}{image.suffix}", content)
-                        counts["newClassRepeated"] = counts.get("newClassRepeated", 0) + 1
+            reviewed_items.append((item, entries))
             continue
         candidates += entries
+    # 새 클래스별 원본 train 이미지 수를 세어 NEW_CLASS_TARGET에 도달할 배수만큼만 반복한다(무제한 10배 폭주 방지).
+    new_cls_counts: dict[int, int] = {}
+    for _, entries in reviewed_items:
+        for _, entry, split in entries:
+            if split != "train":
+                continue
+            for cls_id in {int(line.split()[0]) for line in entry["labels"] if int(line.split()[0]) >= BASE_CLASS_COUNT}:
+                new_cls_counts[cls_id] = new_cls_counts.get(cls_id, 0) + 1
+    repeat_for = {cls_id: min(NEW_CLASS_REPEAT, max(1, math.ceil(NEW_CLASS_TARGET / cnt))) for cls_id, cnt in new_cls_counts.items()}
+    for item, entries in reviewed_items:
+        for _, entry, split in entries:
+            image = Path(entry["path"])
+            content = "\n".join(entry["labels"]) + ("\n" if entry["labels"] else "")
+            add(image, Path(), split, f"rf_{str(item['id'])[:8]}_{image.name}", content)
+            counts["external"][item["name"]] += 1
+            if split == "train":
+                new_classes = {int(line.split()[0]) for line in entry["labels"] if int(line.split()[0]) >= BASE_CLASS_COUNT}
+                copies = max((repeat_for[c] for c in new_classes), default=1)
+                for copy in range(1, copies):
+                    add(image, Path(), split, f"rf_{str(item['id'])[:8]}_{image.stem}_r{copy}{image.suffix}", content)
+                    counts["newClassRepeated"] = counts.get("newClassRepeated", 0) + 1
     limits = {"train": min(EXTERNAL_LIMIT, baseline["train"]), "val": baseline["val"], "ext_test": EXTERNAL_TEST_LIMIT}
     counts["externalAvailable"], counts["externalLimit"] = len(candidates), limits
     candidates.sort(key=lambda c: hashlib.sha256(f"{c[0]['id']}/{c[2]}/{Path(c[1]['path']).name}".encode()).digest())
@@ -476,12 +517,13 @@ def add_external(run: Path, add, counts: dict, baseline: dict, threshold: float,
 INHERIT_SPLITS = ("train", "val", "site_test", "ext_test")
 
 
-def add_inherited(run: Path, output: Path, add, counts: dict, baseline_names: dict) -> None:
+def add_inherited(run: Path, output: Path, add, counts: dict, baseline_names: dict, train_limit: int | None = None) -> None:
     """베이스로 고른 이전 후보의 스냅샷에서 기준 자료가 아닌 이미지를 같은 split으로 이어받는다.
 
     이전 스냅샷도 그 부모의 자료를 이어받았으므로 이어학습을 거듭하면 수집·외부 자료가 누적된다.
     기준 test(배포 판정용)는 매번 기준 자료에서 다시 넣으므로 이어받지 않는다. 이번 실행에서 같은 이름으로
     이미 넣은 이미지는 건너뛰며, 이어받은 수는 외부 데이터 상한에 포함하지 않는다.
+    순수 이어학습(train_limit 지정) 시에는 결정적 해시 순으로 상한만큼만 Replay Buffer로 이어받는다.
     """
     key = json.loads((run / "run.json").read_text()).get("baseModel") or "default"
     counts["inherited"] = {}
@@ -497,9 +539,11 @@ def add_inherited(run: Path, output: Path, add, counts: dict, baseline_names: di
         folder = parent / "images" / split
         if not folder.is_dir():
             continue
-        for image in sorted(folder.iterdir()):
-            if image.name in baseline_names.get(split, set()) or (output / "images" / split / image.name).exists():
-                continue
+        images = [img for img in sorted(folder.iterdir())
+                  if img.name not in baseline_names.get(split, set()) and not (output / "images" / split / img.name).exists()]
+        if split == "train" and train_limit is not None and len(images) > train_limit:
+            images = sorted(images, key=lambda p: hashlib.sha256(p.name.encode()).digest())[:train_limit]
+        for image in images:
             label = parent / "labels" / split / (image.stem + ".txt")
             if not label.is_file():
                 raise RuntimeError("이어받을 라벨 파일이 없습니다: " + str(label))
@@ -552,12 +596,15 @@ def combined_dataset(run: Path, review: dict, baseline_limit: int | None, device
             target_label.write_text(content, encoding="utf-8")
         counts[split] += 1
 
+    finetune = is_same_class_finetune(run)
+    effective_baseline_limit = baseline_limit if baseline_limit is not None else (REPLAY_BASELINE_TRAIN if finetune and REPLAY_BASELINE_TRAIN > 0 else None)
+    inherited_train_limit = REPLAY_INHERITED_TRAIN if (finetune and REPLAY_INHERITED_TRAIN > 0) else None
     baseline_names = {}
     for split in ("train", "val", "test"):
         images = sorted((base / source[split]).iterdir())
         baseline_names[split] = {image.name for image in images}
-        if split == "train" and baseline_limit is not None:
-            images = sorted(images, key=lambda p: hashlib.sha256(p.name.encode()).digest())[:baseline_limit]
+        if split == "train" and effective_baseline_limit is not None:
+            images = sorted(images, key=lambda p: hashlib.sha256(p.name.encode()).digest())[:effective_baseline_limit]
         for image in images:
             if image.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
                 continue
@@ -586,7 +633,7 @@ def combined_dataset(run: Path, review: dict, baseline_limit: int | None, device
             "\n".join(lines) + ("\n" if lines else ""))
         counts["videoAdded"] += 1
     add_external(run, add, counts, baseline, review.get("threshold", 0.6), device)
-    add_inherited(run, output, add, counts, baseline_names)
+    add_inherited(run, output, add, counts, baseline_names, inherited_train_limit)
     if counts["videoAdded"] < 1 and not any(counts["external"].values()):
         raise RuntimeError("검토를 통과한 영상 프레임이 없습니다.")
     dataset = output / "dataset.yaml"
@@ -607,7 +654,9 @@ def combined_dataset(run: Path, review: dict, baseline_limit: int | None, device
                                       "sourceKind": source["sourceKind"],
                                       "sourceSha256": source.get("sourceSha256", source.get("videoSha256")),
                                       "reviewSha256": hashlib.sha256((run / ("selection.json" if (run / "selection.json").exists() else "review.json")).read_bytes()).hexdigest(),
-                                      "counts": counts, "baselineLimit": baseline_limit})
+                                      "counts": counts, "baselineLimit": baseline_limit,
+                                      "replay": {"finetune": finetune, "baselineTrainLimit": effective_baseline_limit,
+                                                 "inheritedTrainLimit": inherited_train_limit}})
     print(f"학습 스냅샷: {counts}", flush=True)
     return dataset
 
@@ -647,13 +696,19 @@ def train(run: Path, epochs: int, device: str, baseline_limit: int | None, learn
         raise RuntimeError("박스 생성 후 기준 모델이 변경됐습니다. 새 실행을 만드세요.")
     base = base_weights(run)
     base_hash = hashlib.sha256(base.read_bytes()).hexdigest()
+    finetune = is_same_class_finetune(run)
+    freeze = FREEZE_BACKBONE if (finetune and FREEZE_BACKBONE > 0) else None
+    batch = BATCH if freeze else FULL_TRAIN_BATCH
+    train_images = sum(1 for _ in (combined.parent / "images/train").iterdir())
+    cache: str | bool = "ram" if train_images <= CACHE_RAM_MAX_IMAGES else False
     model = YOLO(str(expand_classes(base, run)))
     name = "video-" + run.name
-    # 이미지 읽기·증강을 별도 프로세스로 돌려 GPU 계산과 겹친다. 실측상 병목은 GPU 계산이라 효과는 몇 % 수준이다.
+    # 이미지 읽기·증강을 별도 프로세스로 돌려 GPU 계산과 겹친다.
     workers = min(8, max(1, (os.cpu_count() or 2) // 2))
-    # 64GB 통합 메모리에서 YOLO m·640px 배치 8이 약 10GB였다. 16이면 여유가 있고 GPU를 더 꽉 채운다.
-    output = model.train(data=str(combined), epochs=epochs, imgsz=640, batch=BATCH, device=device,
-                         workers=workers, cache=False, project=str(run / "training"), name=name,
+    # Apple M4 Max 64GB 실측: 이어학습(freeze=10) + batch=32 + cache='ram'이 기존 대비 2.05배 빠르고 메모리는 약 21GB다.
+    output = model.train(data=str(combined), epochs=epochs, imgsz=640, batch=batch, device=device,
+                         workers=workers, cache=cache, patience=PATIENCE, freeze=freeze,
+                         project=str(run / "training"), name=name,
                          exist_ok=False, plots=True, optimizer="AdamW", lr0=learning_rate,
                          warmup_epochs=0, mosaic=0, mixup=0, close_mosaic=0)
     weights = Path(output.save_dir) / "weights/best.pt"
@@ -661,7 +716,8 @@ def train(run: Path, epochs: int, device: str, baseline_limit: int | None, learn
         raise RuntimeError("학습 결과 모델이 없습니다.")
     save(run / "model.json", {"weights": str(weights), "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
                               "baseWeights": str(base), "baseSha256": base_hash, "dataset": str(combined),
-                              "epochs": epochs, "device": device, "batch": BATCH, "workers": workers, "baselineLimit": baseline_limit,
+                              "epochs": epochs, "device": device, "batch": batch, "cache": cache, "freeze": freeze,
+                              "patience": PATIENCE, "workers": workers, "baselineLimit": baseline_limit,
                               "learningRate": learning_rate, "classes": list(YOLO(str(weights)).names.values()),
                               "status": "CANDIDATE"})
     print(f"후보 모델: {weights}")

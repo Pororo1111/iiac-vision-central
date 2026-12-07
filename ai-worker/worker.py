@@ -21,6 +21,20 @@ for line in (ROOT / '.env').read_text().splitlines():
 TOKEN = os.environ.get('AI_WORKER_TOKEN', ENV.get('AI_WORKER_TOKEN', ''))
 BASE = os.environ.get('CENTRAL_INTERNAL_URL', 'http://127.0.0.1:8201') + '/internal/ai'
 OLLAMA = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434')
+TRAINING_LOCK = ROOT / '.artifacts/training-execution.lock'
+
+
+def training_busy():
+    """학습 프로세스가 호스트 GPU 잠금(training-execution.lock)을 점유 중이면 True."""
+    if not TRAINING_LOCK.exists():
+        return False
+    with TRAINING_LOCK.open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        return False
 
 
 def api(path, body=None):
@@ -164,11 +178,12 @@ def main():
                     if args.once:
                         return
                     continue
-                job = api('/jobs/claim', {})
-                if job:
-                    succeeded = process(job)
-                    if args.once and not succeeded:
-                        raise SystemExit(1)
+                if not training_busy():
+                    job = api('/jobs/claim', {})
+                    if job:
+                        succeeded = process(job)
+                        if args.once and not succeeded:
+                            raise SystemExit(1)
             except Exception as exc:
                 print('작업 조회 실패:', type(exc).__name__, flush=True)
                 if args.once:

@@ -72,7 +72,10 @@ public interface AutoFpMapper {
   /** 가장 최근에 장치에 적용된 모델. */
   @Select("SELECT model_id::text FROM model_deployments WHERE status='APPLIED' ORDER BY updated_at DESC,id LIMIT 1") String deployedModel();
   @Select("SELECT coalesce(r.name,m.label) FROM model_releases m LEFT JOIN training_runs r ON r.id=m.id WHERE m.id=#{id}::uuid") String modelName(String id);
-  @Select("SELECT id::text FROM external_datasets WHERE url LIKE 'local:%' AND status='READY' ORDER BY created_at,id") List<String> localDatasets();
+  @Select("""
+      SELECT id::text FROM external_datasets WHERE url LIKE 'local:%' AND status='READY'
+        AND coalesce((counts->>'train')::int,0)>0 AND coalesce((counts->>'val')::int,0)>0
+      ORDER BY created_at,id""") List<String> localDatasets();
   @Select("SELECT count(*) FROM external_datasets WHERE url=#{url}") int externalExists(String url);
   @Insert("""
       INSERT INTO external_datasets(id,url,workspace,project,version,status,name,yaml_path,classes,mapping,counts,created_at,finished_at)

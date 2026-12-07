@@ -125,11 +125,17 @@ def cleanup():
     for batch in batches:
         shutil.rmtree(DATA / 'media/detection-snapshots' / batch, ignore_errors=True)
         (DATA / 'media/observations' / (batch + '.jpg')).unlink(missing_ok=True)
-    # 승인 기록이 지워졌으므로 데이터셋 수를 다시 맞추고, 남은 승인이 train·val을 모두 갖추지 못하면 외부 데이터셋 행을 지운다.
+    # 승인 기록이 지워졌으므로 데이터셋 수와 상태를 다시 맞추고, 남은 승인이 train·val을 모두 갖추지 못하면 외부 데이터셋 행을 지운다.
     sql("""UPDATE external_datasets SET counts=jsonb_build_object(
              'train',(SELECT count(*) FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='train'),
              'val',(SELECT count(*) FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='val'),'test',0,
-             'boxes',(SELECT coalesce(sum(dataset_boxes),0) FROM fp_checks WHERE review_status='APPROVED'))
+             'boxes',(SELECT coalesce(sum(dataset_boxes),0) FROM fp_checks WHERE review_status='APPROVED')),
+             status=CASE WHEN (SELECT count(*) FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='train')>0
+                          AND (SELECT count(*) FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='val')>0
+                         THEN 'READY' ELSE 'FAILED' END,
+             error=CASE WHEN (SELECT count(*) FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='train')>0
+                         AND (SELECT count(*) FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='val')>0
+                        THEN NULL ELSE '학습에 필요한 train·val 승인 사진이 부족합니다.' END
            WHERE url='local:admin-fp'""")
     sql("""DELETE FROM external_datasets WHERE url='local:admin-fp' AND NOT EXISTS(
              SELECT 1 FROM fp_checks WHERE review_status='APPROVED' AND dataset_split='val') AND NOT EXISTS(

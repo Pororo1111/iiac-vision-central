@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw
 
 import fp_check
 import fp_memory
-from worker import OLLAMA, ROOT, TOKEN, api, encoded, ollama
+from worker import OLLAMA, ROOT, TOKEN, api, encoded, ollama, training_busy
 
 MODEL = 'gemma4:12b'
 SEGMENT_PROMPT = 'segment-v7'
@@ -516,6 +516,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print('영상 분석 워커 준비 완료', flush=True)
         down = False
+        paused_for_train = False
         while True:
             worked = False
             # 분석 모델이 꺼져 있으면 작업을 가져가지 않는다. 가져간 뒤 실패시키면 시도 횟수만 소모된다.
@@ -537,12 +538,20 @@ def main():
                 except error.HTTPError as exc:
                     if exc.code != 404:
                         raise  # 404는 기억 API가 없는 이전 중앙 버전
-                # 질문은 관리자가 기다리므로 구간 분석보다 먼저 처리한다.
+                # 질문은 관리자가 기다리므로 학습 중에도 우선 처리한다.
                 question = api('/search/questions/claim', {})
                 if question:
                     answer_question(question)
                     worked = True
+                elif training_busy():
+                    # 학습이 호스트 GPU(MPS)를 쓰는 동안 비긴급 구간 분석·오탐 확인은 대기해 GPU 경합을 막는다.
+                    if not paused_for_train:
+                        print('모델 학습 진행 중: GPU 경합 방지를 위해 구간 분석·오탐 확인 일시 대기', flush=True)
+                        paused_for_train = True
                 else:
+                    if paused_for_train:
+                        print('모델 학습 종료 감지: 구간 분석·오탐 확인 재개', flush=True)
+                        paused_for_train = False
                     segment = api('/observations/claim', {})
                     if segment:
                         analyze_segment(segment)

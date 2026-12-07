@@ -87,7 +87,7 @@ def start(env):
         if name in state and alive(state[name]):
             return
         with (DATA / (name + '.log')).open('ab') as log:
-            process = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=log, start_new_session=True)
+            process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         state[name] = process.pid
         STATE.write_text(json.dumps(state))
     gradle = shutil.which('gradle') or '/opt/homebrew/bin/gradle'

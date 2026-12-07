@@ -31,7 +31,7 @@ import fp_check  # noqa: E402
 import fp_eval  # noqa: E402
 import fp_memory  # noqa: E402
 from fp_check import crop_region  # noqa: E402
-from worker import api, ollama  # noqa: E402
+from worker import api, ollama, training_busy  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 WORK = ROOT / '.artifacts' / 'auto-fp'
@@ -368,11 +368,55 @@ def judge(work, photos):
     return verdicts, {'claudeCalls': calls, 'costUsd': round(cost, 4), 'failures': failures[:5]}
 
 
+def _dhash(path):
+    from PIL import Image
+    im = Image.open(path).convert('L').resize((9, 8))
+    px = list(im.get_flattened_data()) if hasattr(im, 'get_flattened_data') else list(im.getdata())
+    h = 0
+    for r in range(8):
+        for c in range(8):
+            h = (h << 1) | (1 if px[r * 9 + c] > px[r * 9 + c + 1] else 0)
+    return h
+
+
+def deduplicate_photos(included, verdicts, threshold=5):
+    """거의 동일한 웹캠 연속 프레임(dHash 해밍 거리 <= threshold)을 클러스터링해 대표 1장만 남긴다."""
+    if len(included) <= 2:
+        return included
+    clusters = []
+    for p in included:
+        h = _dhash(p['path'])
+        placed = False
+        # 단색 테스트 이미지(h==0)나 같은 파일 경로는 중복 압축에서 제외한다.
+        if h not in (0, (1 << 64) - 1):
+            for cl in clusters:
+                if cl[0][1] == p['path']:
+                    continue
+                if (h ^ cl[0][0]).bit_count() <= threshold:
+                    cl.append((h, p['path'], p))
+                    placed = True
+                    break
+        if not placed:
+            clusters.append([(h, p['path'], p)])
+    if len(clusters) < 2:
+        return included
+    out = []
+    for cl in clusters:
+        def score(entry):
+            p = entry[2]
+            judged = verdicts[p['key']]['boxes']
+            reals = sum(1 for b in judged.values() if b['v'] == 'R')
+            return (reals, len({d['cls'] for d in p['drafts']}), len(p['drafts']))
+        out.append(max(cl, key=score)[2])
+    return out
+
+
 # ---- 3) 데이터셋·기억·사례 ----
 def build_dataset(day, photos, verdicts, judge_name='GEMMA'):
     """판별해 제외하지 않은 사진으로 6클래스 데이터셋을 만든다. 같은 분(MMDD_HHMM) 프레임은 한쪽 split에만 둔다."""
     from yolo_datasets import validate_dataset
     included = [p for p in photos if p['key'] in verdicts and not verdicts[p['key']]['exclude']]
+    included = deduplicate_photos(included, verdicts)
     if len(included) < 2:
         return None, {}, '데이터셋에 넣을 사진이 2장 미만'
     name = f'auto-fp-{day}'
@@ -551,6 +595,9 @@ def prune():
 def main():
     log('자동 파이프라인 판별 작업 대기 시작', '(Claude 판별 시 claude:', CLAUDE + ')')
     while True:
+        if training_busy():
+            time.sleep(POLL)
+            continue
         try:
             job = api('/auto-pipeline/claim', {})
         except Exception as exc:

@@ -12,7 +12,7 @@ const errors: Record<string, string> = { AUTO_RUNNING: "이미 판별 작업이 
 const policyNames: Record<BasePolicy, string> = { DEPLOYED: "장치에 적용된 모델에서 이어학습", LATEST: "최근 등록 모델에서 이어학습", DEFAULT: "현장 기본 모델" };
 const statusNames = { RUNNING: "판별 중", DONE: "완료", SKIPPED: "건너뜀", FAILED: "실패" };
 const judgeNames: Record<Judge, string> = { GEMMA: "Gemma", CLAUDE: "Claude" };
-const judgeHints: Record<Judge, string> = { GEMMA: "기억·유사 사례·Gemma 재확인 · 무료", CLAUDE: "Claude 헤드리스 · 사진당 약 $0.02" };
+const judgeHints: Record<Judge, string> = { GEMMA: "기억·유사 사례·Gemma 재확인", CLAUDE: "Claude 헤드리스 · 사진당 약 $0.02" };
 const time = (value: string) => new Date(value).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /** 매일 정해진 시각에 오탐 의심 사진을 Gemma(설정으로 Claude)가 판별해 보강 데이터셋·오탐 판단 기억을 쌓고 학습하는 전역 자동 파이프라인. */

@@ -130,7 +130,7 @@ def process(task, api, token):
     try:
         with (run / 'worker.log').open('ab') as log:
             child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), str(job_file)],
-                                     stdout=log, stderr=log)
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             while child.poll() is None:
                 if lost.wait(1):
                     child.terminate()

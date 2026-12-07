@@ -179,7 +179,7 @@ public class FpCheckService {
     }
     long micros=ChronoUnit.MICROS.between(java.time.Instant.EPOCH,row.capturedAt().toInstant());
     String name="admin_fp_"+row.batchId()+"_"+micros+".jpg";
-    String split=db.approvedVal()==0?"val":(MessageDigest.getInstance("SHA-256").digest(name.getBytes())[0]&0xff)%10==0?"val":"train";
+    String split=db.approvedVal()==0?"val":db.approvedTrain()==0?"train":(MessageDigest.getInstance("SHA-256").digest(name.getBytes())[0]&0xff)%10==0?"val":"train";
     var lines=new ArrayList<String>();
     for(var o:objects) {
       if(removed.contains(o.index()) || !CLASSES.contains(o.cls())) continue;
@@ -216,18 +216,60 @@ public class FpCheckService {
     Files.writeString(label,lines.isEmpty()?"":String.join("\n",lines)+"\n");
   }
 
-  /** train·val이 모두 생겨야 학습에 쓸 수 있으므로 그때 외부 데이터셋으로 등록하고, 이후에는 수만 갱신한다. */
+  /**
+   * 승인 사진이 2장 이상인데 장치 삭제 등으로 한쪽 split이 비었으면 1장을 반대쪽 split으로 옮겨 train·val을 복구한다.
+   */
+  void rebalanceDataset() throws Exception {
+    var c=db.datasetCounts();
+    String from,to;
+    boolean preferBoxes;
+    if(c.val()==0 && c.train()>=2) { from="train";to="val";preferBoxes=false; }
+    else if(c.train()==0 && c.val()>=2) { from="val";to="train";preferBoxes=true; }
+    else return;
+    var entry=db.pickForMove(from,preferBoxes);
+    if(entry==null) return;
+    String name=entry.datasetName();
+    String labelName=name.replace(".jpg",".txt");
+    Path srcImg=dataset.resolve("images").resolve(from).resolve(name);
+    Path dstImg=dataset.resolve("images").resolve(to).resolve(name);
+    Path srcLbl=dataset.resolve("labels").resolve(from).resolve(labelName);
+    Path dstLbl=dataset.resolve("labels").resolve(to).resolve(labelName);
+    if(!Files.isRegularFile(srcImg)) return;
+    Files.createDirectories(dstImg.getParent());
+    Files.createDirectories(dstLbl.getParent());
+    Files.move(srcImg,dstImg,StandardCopyOption.REPLACE_EXISTING);
+    boolean movedLabel=false;
+    try {
+      if(Files.isRegularFile(srcLbl)) {
+        Files.move(srcLbl,dstLbl,StandardCopyOption.REPLACE_EXISTING);
+        movedLabel=true;
+      }
+      if(db.updateSplit(entry.id(),to)!=1) throw new IllegalStateException("admin-fp split 갱신 실패: "+entry.id());
+    } catch(Exception e) {
+      Files.move(dstImg,srcImg,StandardCopyOption.REPLACE_EXISTING);
+      if(movedLabel && Files.isRegularFile(dstLbl)) Files.move(dstLbl,srcLbl,StandardCopyOption.REPLACE_EXISTING);
+      throw e;
+    }
+  }
+
+  /**
+   * train·val·train 박스가 모두 있어야 학습에 쓸 수 있다. 조건을 만족하면 READY로 등록·유지하고,
+   * 삭제 등으로 조건이 깨지면 FAILED로 내려 학습 파이프라인에 빈 split 데이터셋이 들어가지 않게 막는다.
+   */
   void syncDataset() {
     var c=db.datasetCounts();
     String counts=json.writeValueAsString(Map.of("train",c.train(),"val",c.val(),"test",0,"boxes",c.boxes()));
     String yaml=dataset.resolve("data.yaml").toString();
     String existing=db.externalId(DATASET_URL);
-    if(existing!=null) db.updateExternal(existing,yaml,counts);
-    else if(c.train()>0 && c.val()>0) db.insertExternal(DATASET_URL,DATASET_NAME,yaml,counts);
+    boolean ready=c.train()>0 && c.val()>0 && c.trainBoxes()>0;
+    if(existing!=null) {
+      if(ready) db.updateExternal(existing,"READY",yaml,counts,null);
+      else db.updateExternal(existing,"FAILED",yaml,counts,"학습에 필요한 train·val 승인 사진이 부족합니다.");
+    } else if(ready) db.insertExternal(DATASET_URL,DATASET_NAME,yaml,counts);
   }
 
-  /** 장치 삭제 등으로 승인 기록이 사라진 데이터셋 파일을 지우고 수를 다시 맞춘다(1시간마다). */
-  @Scheduled(fixedDelay=3_600_000,initialDelay=120_000)
+  /** 장치 삭제 등으로 승인 기록이 사라진 데이터셋 파일을 지우고 split 균형과 수를 다시 맞춘다(1시간마다). */
+  @Scheduled(fixedDelay=3_600_000,initialDelay=10_000)
   @Transactional
   public void sweepDataset() throws Exception {
     if(!Files.isDirectory(dataset)) return;
@@ -244,6 +286,7 @@ public class FpCheckService {
         }
       }
     }
+    rebalanceDataset();
     syncDataset();
   }
 }
