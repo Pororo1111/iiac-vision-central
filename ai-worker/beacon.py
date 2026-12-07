@@ -11,14 +11,18 @@ Spring이 한다(docs/API.md 침입 기록·침입 경광등 절, 관제실 경�
 - 시작할 때와 종료(SIGTERM·SIGINT)할 때 모두 끈다. 중앙에 10초 넘게 연결하지 못하면 모두 끈다.
 - 빨강은 한 번 켜면 최소 MIN_ON초 유지해 짧은 끊김에 깜빡이지 않게 한다. 끄는 쪽을 먼저 적용한다.
 - 2초마다 STATUS ALL로 실제 상태를 다시 확인한다. 보드가 빠졌다 꽂히면 다시 연결하고 끈 상태부터 시작한다.
-- 보드가 main.py 대신 REPL(>>>)에 있으면 소프트 리셋(Ctrl-D)으로 main.py를 다시 실행한다. beacon-3 이전 펌웨어면 오류로 보고한다.
+- 보드가 main.py 대신 REPL(>>>)에 있으면 소프트 리셋(Ctrl-D)으로 main.py를 다시 실행한다. 단 후보가 하나이거나 경광등으로 확인한
+  일련번호(BEACON_SERIAL 또는 이번 실행에서 연결했던 보드)일 때만 보낸다. 다른 Pico를 재시작시키지 않기 위해서다.
+  beacon-3 이전 펌웨어나 다른 장치면 오류로 보고한다.
 - BEACON_ENABLED=1일 때만 보드를 연다. 아니면 보드를 건드리지 않고 '사용 안 함'만 보고한다.
-- 포트: BEACON_PORT(기본: /dev/cu.usbmodem* 첫 번째).
+- 포트(2026-12-07): BEACON_PORT를 주면 그 포트만 쓴다. 비우면 Raspberry Pi 제조사 ID(0x2E8A) USB 시리얼 장치만 후보로 삼고
+  (다른 회사 장치에는 아무것도 보내지 않는다) `VERSION beacon-3`에 응답하는 보드를 찾는다. 꽂는 USB 구멍이 바뀌어 포트 이름이
+  달라져도 따라가며, 이번 실행에서 연결했던 보드의 일련번호를 먼저 시도한다. BEACON_SERIAL(USB 일련번호)을 주면 그 보드만 쓴다.
+  포트는 독점(exclusive)으로 열어 다른 프로그램과 동시에 쓰지 않는다.
 - 빨강이 실제로 켜져 있는 동안만 BEACON_SOUND(기본 sound/alarm_3.mp3, 빈 값이면 끔)를 중앙 Mac 스피커로 반복 재생(afplay)하고,
   빨강이 꺼지면 바로 멈춘다. 노랑·초록은 소리가 없다.
 """
 from datetime import datetime, timezone
-import glob
 import json
 import os
 from pathlib import Path
@@ -29,6 +33,7 @@ import time
 from urllib import request
 
 import serial
+from serial.tools import list_ports
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -39,6 +44,8 @@ ENV = environment()
 TOKEN = ENV['AI_WORKER_TOKEN']
 ENABLED = ENV.get('BEACON_ENABLED', '0') == '1'
 PORT = ENV.get('BEACON_PORT', '')
+SERIAL_NO = ENV.get('BEACON_SERIAL', '')  # 경광등 보드 USB 일련번호(선택)
+PICO_VID = 0x2E8A    # Raspberry Pi(Pico 계열 MicroPython 보드) USB 제조사 ID
 INTERVAL = 0.5       # 보고·적용 주기(초)
 VERIFY = 2.0         # STATUS 재확인 주기(초)
 MIN_ON = float(ENV.get('BEACON_MIN_ON_SECONDS', '3'))  # 빨강 최소 켜짐(초)
@@ -65,9 +72,10 @@ def sync(body):
 class Board:
     """Pico 릴레이 보드. 모든 메서드는 실패하면 serial.SerialException/OSError/RuntimeError를 낸다."""
 
-    def __init__(self, port):
+    def __init__(self, port, reset_ok=True):
         self.port = port
-        self.serial = serial.Serial(port, 115200, timeout=0.3, write_timeout=0.5)
+        self.reset_ok = reset_ok  # REPL이면 소프트 리셋해도 되는 보드(경광등으로 확인됐거나 후보가 하나)
+        self.serial = serial.Serial(port, 115200, timeout=0.3, write_timeout=0.5, exclusive=True)
         time.sleep(0.2)
         self.serial.reset_input_buffer()
 
@@ -107,18 +115,22 @@ class Board:
                     return line
             text = ' '.join(got)
             if attempt == 0 and ('>>>' in text or 'Error' in text or 'Traceback' in text):
+                if not self.reset_ok:
+                    raise RuntimeError(f'{cmd}: REPL 상태로 보이지만 경광등 보드로 확인되지 않아 리셋하지 않음'
+                                       f'(BEACON_SERIAL로 지정): {text[:80]}')
                 self.restart_main()
                 continue
             raise RuntimeError(f'{cmd} 응답 이상: {text[:120] or "응답 없음"}')
 
     def check_version(self):
-        """노랑을 지원하는 펌웨어(beacon-3)인지 확인한다. beacon-1은 VERSION을 모르고 beacon-2는 노랑이 없다."""
+        """경광등 펌웨어 beacon-3인지 확인한다. beacon-1은 VERSION을 모르고 beacon-2는 노랑이 없다. 다른 장치는 응답하지 않는다."""
         try:
             line = self.command('VERSION', 'VERSION ')
         except RuntimeError as exc:
-            line = str(exc)[:80]
+            line = str(exc)[:100]
         if line != FIRMWARE:
-            raise RuntimeError('보드 펌웨어 업데이트 필요(firmware/pico-beacon/main.py, beacon-3): ' + line)
+            raise RuntimeError('경광등 펌웨어 beacon-3 응답 아님(다른 장치이거나 이전 펌웨어면 '
+                               'firmware/pico-beacon/main.py 설치): ' + line)
 
     def status(self):
         """{'RED': 'ON'|'OFF', 'GREEN': ...}"""
@@ -179,16 +191,23 @@ class Siren:
         self.process, self.ended = None, 0.0
 
 
-def find_port():
+def candidates(known=None):
+    """경광등 보드 후보 [(포트, USB 일련번호)]. BEACON_PORT가 있으면 그것만(일련번호 모름). 없으면 Raspberry Pi 제조사 ID USB 시리얼
+    장치(macOS /dev/cu.*, Linux /dev/ttyACM*)만, BEACON_SERIAL이 있으면 그 일련번호만. known(이번 실행에서 연결했던 보드)을 먼저 둔다."""
     if PORT:
-        return PORT if os.path.exists(PORT) else None
-    ports = sorted(glob.glob('/dev/cu.usbmodem*'))
-    return ports[0] if ports else None
+        return [(PORT, None)] if os.path.exists(PORT) else []
+    found = [p for p in list_ports.comports()
+             if p.vid == PICO_VID and p.device.startswith(('/dev/cu.', '/dev/ttyACM'))
+             and (not SERIAL_NO or p.serial_number == SERIAL_NO)]
+    found.sort(key=lambda p: (known is None or p.serial_number != known, p.device))
+    return [(p.device, p.serial_number) for p in found]
 
 
 class Worker:
     def __init__(self):
         self.board = None
+        self.serial_no = SERIAL_NO or None  # 경광등으로 확인한 보드 일련번호(재연결 때 먼저 시도)
+        self.hint = None                    # 연결 전 보고할 후보 포트
         self.lamps = {color: 'UNKNOWN' for color in COLORS}
         self.error = None
         self.reason = None
@@ -203,12 +222,15 @@ class Worker:
 
     def report(self):
         return {'state': self.lamps['RED'], 'yellow': self.lamps['YELLOW'], 'green': self.lamps['GREEN'], 'connected': self.board is not None,
-                'enabled': ENABLED, 'port': self.board.port if self.board else (find_port() if ENABLED else None),
+                'enabled': ENABLED, 'port': self.board.port if self.board else (self.hint if ENABLED else None),
                 'error': self.error, 'reason': self.reason}
 
-    def drop(self, exc):
-        self.error = f'{type(exc).__name__}: {exc}'[:500]
-        log('경광등 보드 오류', error=self.error)
+    def fail(self, message, repeat_log=True):
+        """보드를 놓고 대기 후 다시 찾는다. repeat_log=False면 같은 오류가 이어질 때 기록을 한 번만 남긴다."""
+        message = message[:500]
+        if repeat_log or self.error != message:
+            log('경광등 보드 오류', error=message)
+        self.error = message
         if self.board:
             self.board.close()
         self.board = None
@@ -216,27 +238,42 @@ class Worker:
         self.retry_at = time.monotonic() + self.backoff
         self.backoff = min(self.backoff * 2, 10.0)
 
+    def drop(self, exc):
+        self.fail(f'{type(exc).__name__}: {exc}')
+
     def connect(self):
+        """후보 포트를 차례로 열어 경광등 펌웨어(beacon-3)가 응답하는 첫 보드를 쓴다. 이름순 첫 포트에 매달리지 않는다."""
         if self.board or time.monotonic() < self.retry_at:
             return
-        port = find_port()
-        if not port:
-            msg = '경광등 보드(USB 시리얼)를 찾을 수 없음'
+        ports = candidates(self.serial_no)
+        self.hint = ports[0][0] if ports else None
+        if not ports:
+            msg = '경광등 보드(USB 시리얼)를 찾을 수 없음' + (f'(일련번호 {SERIAL_NO})' if SERIAL_NO else '')
             if self.error != msg:
                 log(msg)
             self.error = msg
             self.retry_at = time.monotonic() + self.backoff
             self.backoff = min(self.backoff * 2, 10.0)
             return
-        try:
-            self.board = Board(port)
-            self.board.check_version()
-            self.lamps = self.board.all_off()
+        skipped = []
+        for port, serial_no in ports:
+            board = None
+            try:
+                board = Board(port, reset_ok=len(ports) == 1 or serial_no is not None and serial_no == self.serial_no)
+                board.check_version()
+                lamps = board.all_off()
+            except Exception as exc:  # noqa: BLE001
+                if board:
+                    board.close()
+                skipped.append(f'{port}: {type(exc).__name__}: {exc}'[:240])
+                continue
+            self.board, self.lamps, self.hint = board, lamps, port
+            self.serial_no = serial_no or self.serial_no
             self.reason, self.error, self.backoff = '보드 연결(초기 꺼짐)', None, 1.0
             self.verified = time.monotonic()
-            log('경광등 보드 연결', port=port)
-        except Exception as exc:  # noqa: BLE001
-            self.drop(exc)
+            log('경광등 보드 연결', port=port, serial=serial_no, **({'skipped': skipped} if skipped else {}))
+            return
+        self.fail(' / '.join(skipped), repeat_log=False)
 
     def apply(self, red, yellow, green):
         """한 색만 켠다(빨강 > 노랑 > 초록). 끄는 쪽을 먼저 적용해 두 색이 함께 켜지는 순간을 줄인다. 빨강은 최소 MIN_ON초 유지한다."""
@@ -302,7 +339,7 @@ def main():
     worker = Worker()
     signal.signal(signal.SIGTERM, worker.shutdown)
     signal.signal(signal.SIGINT, worker.shutdown)
-    log('경광등 워커 시작', enabled=ENABLED, port=PORT or 'auto')
+    log('경광등 워커 시작', enabled=ENABLED, port=PORT or 'auto', serial=SERIAL_NO or None)
     while not worker.stopping:
         started = time.monotonic()
         worker.tick()
