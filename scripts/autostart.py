@@ -29,7 +29,7 @@ def media_host():
     return ''
 
 
-def wait_address(host, seconds=600):
+def wait_address(host, seconds=12 * 3600):
     """MediaMTX가 Tailscale 주소에 바인딩하므로 로그인 직후 Tailscale 앱이 주소를 받을 때까지 기다린다."""
     if not host or host.startswith('127.'):
         return
@@ -42,14 +42,17 @@ def wait_address(host, seconds=600):
 
 
 def run():
-    wait_address(media_host())
-    for attempt in range(1, 4):
+    host = media_host()
+    wait_address(host)
+    # Tailscale 주소가 늦게 잡히거나 잠깐 빠지면 MediaMTX 바인딩이 실패하므로 약 1시간 동안 다시 시도한다.
+    for attempt in range(1, 31):
         log(f'dev.py start 시도 {attempt}')
         result = subprocess.run([sys.executable, str(ROOT / 'scripts/dev.py'), 'start'], cwd=ROOT)
         if result.returncode == 0:
             log('시작 완료')
             return
-        time.sleep(30)
+        time.sleep(60)
+        wait_address(host)
     log('시작 실패. .artifacts/local-dev 로그를 확인하세요.')
     sys.exit(1)
 
