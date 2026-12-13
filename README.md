@@ -1,8 +1,8 @@
 <div align="center">
 
-# FIELD CONTROL
+# AIoT 필드 컨트롤
 
-**On-premise vision AI for airport work-zone safety — custom-trained on company PPE,<br>self-improving through human-in-the-loop feedback.**
+**공항 작업 현장을 지키는 온프레미스 비전 AI<br>회사 커스텀 유니폼과 현장 데이터를 학습하고, 사내 LLM이 스스로 자가 학습해 더 정확해집니다.**
 
 ![YOLO26](https://img.shields.io/badge/YOLO26-detection%20%2B%20pose-00a3e0)
 ![Gemma 4](https://img.shields.io/badge/Gemma%204-12B%20on--prem-4285f4)
@@ -12,7 +12,7 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169e1?logo=postgresql&logoColor=white)
 ![Status](https://img.shields.io/badge/status-portfolio-lightgrey)
 
-<img src="docs/media/hero.gif" width="720" alt="AIoT 라바콘, AI 카메라, 경광등과 4단계 기능 시연">
+<img src="docs/media/hero.webp" width="720" alt="AIoT 라바콘, AI 카메라, 경광등과 4단계 기능 시연">
 
 </div>
 
@@ -26,10 +26,12 @@
 
 ## 팀
 
-| 역할 | 담당 |
+2인 팀 프로젝트입니다. 저([@Pororo1111](https://github.com/Pororo1111))는 **AI 소프트웨어**를 맡았습니다.
+
+| 팀원 | 담당 |
 |---|---|
-| IoT 하드웨어 | AIoT 라바콘, 경광등 장치 설계·제작 (팀원 1명) |
-| AI · 소프트웨어 | 감지 모델 학습, 엣지 판정 규칙, 중앙 관제 서버, 관제 화면, 자가 학습 파이프라인 ([@Pororo1111](https://github.com/Pororo1111)) |
+| [@Pororo1111](https://github.com/Pororo1111) | **AI 소프트웨어** — 감지 모델 학습, 엣지 판정 규칙, 중앙 관제 서버, 관제 화면, 자가 학습 파이프라인 |
+| 팀원 | **IoT 하드웨어** — AIoT 라바콘, 경광등 장치 설계·제작 |
 
 ## 핵심 기능
 
@@ -38,24 +40,24 @@
 <td width="50%" valign="top">
 <img src="docs/media/01-sensing.jpg" alt="AIoT 라바콘 접근 경고"><br>
 <b>01 현장 센싱 · AIoT 라바콘</b><br>
-라바콘을 꽂으면 그 자리가 작업 구역이 됩니다. 라이다로 사람이 다가오는 것을 감지해 빛과 소리로 경고하고, 경광등과 연동합니다.
+라이다로 접근을 감지해 빛과 소리로 경고합니다.
 </td>
 <td width="50%" valign="top">
 <img src="docs/media/02-detection.jpg" alt="AI 카메라 감지"><br>
 <b>02 AI 감지 · Domain-specific fine-tuning</b><br>
-Jetson에서 YOLO26이 사람·안전조끼·라바콘·안전모·신호탑·스마트콘 6종을 실시간으로 찾습니다. 회사 작업복·안전모와 자체 장치로 직접 학습했습니다. YOLO-pose와 ByteTrack으로 쓰러짐을 판정하고, Gemma가 원본 사진으로 다시 확인합니다.
+회사 유니폼으로 학습한 모델이 보호구 미착용과 쓰러짐을 찾습니다.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/media/03-control.jpg" alt="통합 관제 화면"><br>
 <b>03 통합 관제 · On-premise control center</b><br>
-장치 상태, 침입·쓰러짐 이벤트, 경광등 상태를 한 화면에서 봅니다. "작업 구역에서 쓰러진 사람"처럼 말로 영상을 찾고, 원본으로 바로 확인합니다.
+한 화면에서 보고, 프롬프트로 영상을 찾습니다.
 </td>
 <td width="50%" valign="top">
 <img src="docs/media/04-self-training.jpg" alt="자가 학습 성과"><br>
 <b>04 자가 학습 · Closed-loop self-training</b><br>
-관리자가 고친 오탐은 <b>판단 기억(RAG)</b>으로 남아 다음 판정에 쓰입니다. 매일 Gemma 또는 선생님 모델(Claude)이 쌓인 사진을 판별하고, 모이면 이어학습 → 평가 → 장치 배포까지 자동으로 이어집니다.
+사내 LLM이 오탐을 골라 스스로 다시 학습합니다.
 </td>
 </tr>
 </table>
