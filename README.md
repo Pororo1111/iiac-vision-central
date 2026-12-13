@@ -1,8 +1,8 @@
 <div align="center">
 
-# FIELD CONTROL
+# 필드 컨트롤
 
-**On-premise vision AI for airport work-zone safety — custom-trained on company PPE,<br>self-improving through human-in-the-loop feedback.**
+**공항 작업 현장을 지키는 사내 비전 AI<br>우리 회사 작업복으로 직접 학습하고, 사람의 판단을 기억해 스스로 더 정확해집니다.**
 
 ![YOLO26](https://img.shields.io/badge/YOLO26-detection%20%2B%20pose-00a3e0)
 ![Gemma 4](https://img.shields.io/badge/Gemma%204-12B%20on--prem-4285f4)
