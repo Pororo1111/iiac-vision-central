@@ -64,27 +64,32 @@ export const jamBoxes: BoxDef[] = [
 // 2f 세이프티 바(노란색 바)가 빠진 자리. 연출용.
 export const barBox: BoxDef = { x: 0.495, y: 0.585, w: 0.115, h: 0.085, label: "세이프티 바 빠짐", color: RED };
 
-// 2c 현장 5곳에 얹는 감지 표시. 연출용(눈으로 잡은 위치).
+// 1c·2c 현장 5곳에 얹는 감지 표시. 후보 모델(model-b7bbf8a0-20261207)로 추론한 좌표와 신뢰도다(tools/site_boxes.py).
 export const siteBoxes: BoxDef[][] = [
   [
-    { x: 0.555, y: 0.11, w: 0.1, h: 0.52, label: "고소 작업자", color: GREEN },
-    { x: 0.64, y: 0.375, w: 0.045, h: 0.075, label: "안전모", color: GREEN },
+    { x: 0.463, y: 0.47, w: 0.164, h: 0.456, label: "작업자 0.94", color: GREEN },
+    { x: 0.607, y: 0.232, w: 0.1, h: 0.649, label: "작업자 0.96", color: GREEN },
+    { x: 0.86, y: 0.377, w: 0.037, h: 0.19, label: "여객 0.88", color: AMBER },
   ],
   [
-    { x: 0.43, y: 0.18, w: 0.1, h: 0.34, label: "고소 작업자", color: GREEN },
-    { x: 0.59, y: 0.39, w: 0.085, h: 0.46, label: "작업자", color: GREEN },
+    { x: 0.437, y: 0.192, w: 0.09, h: 0.243, label: "고소 작업자 0.76", color: GREEN },
+    { x: 0.595, y: 0.39, w: 0.071, h: 0.457, label: "작업자 0.95", color: GREEN },
+    { x: 0.619, y: 0.392, w: 0.035, h: 0.05, label: "안전모 0.89", color: GREEN },
   ],
   [
-    { x: 0.405, y: 0.33, w: 0.12, h: 0.6, label: "작업자", color: GREEN },
-    { x: 0.5, y: 0.41, w: 0.04, h: 0.13, label: "여객 접근", color: AMBER },
+    { x: 0.366, y: 0.328, w: 0.141, h: 0.6, label: "작업자 0.96", color: GREEN },
+    { x: 0.446, y: 0.327, w: 0.052, h: 0.086, label: "안전모 0.89", color: GREEN },
+    { x: 0.551, y: 0.368, w: 0.037, h: 0.198, label: "보행자 0.94", color: AMBER },
   ],
   [
-    { x: 0.15, y: 0.375, w: 0.085, h: 0.46, label: "여객 접근", color: AMBER },
-    { x: 0.475, y: 0.555, w: 0.11, h: 0.36, label: "작업자", color: GREEN },
+    { x: 0.614, y: 0.145, w: 0.137, h: 0.557, label: "작업자 0.94", color: GREEN },
+    { x: 0.494, y: 0.323, w: 0.05, h: 0.068, label: "안전모 0.92", color: GREEN },
+    { x: 0.333, y: 0.429, w: 0.05, h: 0.239, label: "여객 0.95", color: AMBER },
   ],
   [
-    { x: 0.39, y: 0.52, w: 0.125, h: 0.37, label: "작업자", color: GREEN },
-    { x: 0.632, y: 0.275, w: 0.05, h: 0.085, label: "안전모", color: GREEN },
+    { x: 0.533, y: 0.239, w: 0.112, h: 0.579, label: "작업자 0.92", color: GREEN },
+    { x: 0.407, y: 0.51, w: 0.044, h: 0.084, label: "안전모 0.94", color: GREEN },
+    { x: 0.769, y: 0.44, w: 0.02, h: 0.1, label: "여객 0.81", color: AMBER },
   ],
 ];
 

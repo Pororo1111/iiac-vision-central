@@ -29,11 +29,11 @@ const FALL_2D = 66;
 
 // 1c·2c 여러 작업 현장을 차례로 보여 준다. detect가 켜지면 감지 박스를 얹는다.
 const SITES = [
-  { src: "stills/s1c_1.jpg", name: "출국장 천장 작업" },
+  { src: "stills/v1c_1.jpg", name: "체크인 키오스크 정비" },
   { src: "stills/s1c_2.jpg", name: "창가 고소 작업" },
-  { src: "stills/s1c_3.jpg", name: "무빙워크 정비" },
-  { src: "stills/s1c_4.jpg", name: "입국장 바닥 보수" },
-  { src: "stills/s1c_5.jpg", name: "승강기 정비" },
+  { src: "stills/v1c_3.jpg", name: "탑승교 바닥 보수" },
+  { src: "stills/v1c_4.jpg", name: "야간 출입문 정비" },
+  { src: "stills/v1c_5.jpg", name: "교통센터 승강기 정비" },
 ];
 const Sites: React.FC<{ dur: number; sec: number; detect?: boolean }> = ({ dur, sec, detect }) => {
   const frame = useCurrentFrame();
@@ -199,7 +199,8 @@ const cuts: CutDef[] = [
     frames: PAD + 180,
     el: (d) => (
       <>
-        <Media clip="clips/s2a.mp4" dur={d} delay={WAIT} zoom={[1.15, 1.5]} origin="72% 22%" />
+        {/* 영상 안에서 카메라가 장치를 따라 올라간다. 위가 잘리지 않도록 확대하지 않는다 */}
+        <Media clip="clips/s2a_v2.mp4" dur={d} delay={WAIT} zoom={[1.0, 1.0]} />
       </>
     ),
   },
@@ -240,7 +241,7 @@ const cuts: CutDef[] = [
     el: (d) => (
       <>
         <Sites dur={d} sec={2} detect />
-        <Caption sec={2} dur={d} note="감지 표시는 연출" lines={[{ text: "어느 현장이든 알아봅니다" }]} />
+        <Caption sec={2} dur={d} note="감지 표시는 후보 모델 추론 결과" lines={[{ text: "어느 현장이든 알아봅니다" }]} />
       </>
     ),
   },
@@ -250,7 +251,8 @@ const cuts: CutDef[] = [
     frames: 186,
     el: (d) => (
       <>
-        <Media clip="clips/s2c.mp4" dur={d} zoom={[1.0, 1.04]} origin="40% 65%">
+        {/* s2c_red: 쓰러짐 순간부터 라바콘 4개 LED가 빨간불로 깜빡인다 (tools/cone_alarm.py) */}
+        <Media clip="clips/s2c_red.mp4" dur={d} zoom={[1.0, 1.04]} origin="40% 65%">
           <DetectBox box={fallBox} at={FALL_2D} pulse size={34} />
         </Media>
         <AlarmFrame at={FALL_2D} />
