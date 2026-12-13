@@ -1,0 +1,7 @@
+# 원본·추출 프레임·AI 생성물은 용량과 저작권 때문에 Git에 올리지 않는다.
+refs/
+gen/
+video/public/clips/
+video/public/screens/
+video/out/
+video/public/seq/
