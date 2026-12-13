@@ -2,6 +2,7 @@
 import { AbsoluteFill, Easing, Img, Sequence, Series, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { Bar, Count, DashboardMock, EndCard, FloorPlan, Flow, JamSplit, LogoCard, SearchMock, Stage, TeamChips } from "./Graphics";
 import { AMBER, DEEP, FONT, RED, b2bBoxes, barBox, camBoxes, fallBox, sections, siteBoxes, sparkBox } from "./scenes";
+import v2cBoxes from "./v2cBoxes.json";
 import {
   AlarmFrame,
   Badge,
@@ -78,6 +79,95 @@ const Sites: React.FC<{ dur: number; sec: number; detect?: boolean }> = ({ dur, 
                 {i + 1}/{SITES.length}
               </span>
               {site.name}
+            </div>
+          </AbsoluteFill>
+        );
+      })}
+      <AbsoluteFill
+        style={{
+          background:
+            "linear-gradient(to top, rgba(3,12,26,0.6) 0%, rgba(3,12,26,0.3) 20%, rgba(3,12,26,0) 40%), linear-gradient(to bottom, rgba(3,12,26,0.7) 0%, rgba(3,12,26,0) 17%)",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+// 2c 다섯 장면: 1c와 다른 곳에서, AI 카메라가 '무엇을' 알아보는지 보여 준다.
+// 1~4는 ajh에서 만든 클립(seq/v2c_N, 30fps 91장), 5는 정지 이미지. 감지 박스는 tools/v2c_boxes.py 추론 결과.
+const DETECT_SCENES = [
+  { seq: "v2c_1", name: "수하물 수취대 정비" },
+  { seq: "v2c_2", name: "면세점 앞 바닥 보수" },
+  { seq: "v2c_3", name: "출국장 안내판 고소 작업" },
+  { seq: "v2c_4", name: "혼잡한 입국장" },
+  { still: "stills/v2c_5.jpg", name: "심야 탑승구" },
+];
+type TrackEntry = [number, number, number, number, string, string, number] | null;
+const v2c = v2cBoxes as unknown as Record<string, { n: number; tracks: TrackEntry[][] }>;
+
+// 클립은 0.5배속으로 재생한다(장면 하나 6.4초). 박스도 같은 속도로 따라간다.
+const CLIP_RATE = 0.5;
+
+const TrackBox: React.FC<{ track: TrackEntry[]; n: number; at: number }> = ({ track, n, at }) => {
+  const frame = useCurrentFrame();
+  const e = track[Math.min(Math.max(0, Math.round(frame * CLIP_RATE)), n - 1)];
+  if (!e) return null;
+  const first = Math.round(track.findIndex((t) => t) / CLIP_RATE);
+  const red = e[5] === RED;
+  return (
+    <DetectBox
+      box={{ x: e[0], y: e[1], w: e[2], h: e[3], label: e[4], color: e[5] }}
+      at={Math.max(at, first)}
+      pulse={e[6] === 1}
+      tag={e[4] === "안전모" || e[1] < 0.15 ? "right" : "top"}
+      size={red ? 30 : e[4] === "안전모" ? 18 : 22}
+    />
+  );
+};
+
+const DetectScenes: React.FC<{ dur: number; sec: number }> = ({ dur, sec }) => {
+  const frame = useCurrentFrame();
+  const each = dur / DETECT_SCENES.length;
+  return (
+    <AbsoluteFill style={{ backgroundColor: DEEP }}>
+      {DETECT_SCENES.map((s, i) => {
+        const start = i * each;
+        if (frame < start - 1) return null;
+        const local = frame - start;
+        const data = v2c[String(i + 1)];
+        const wipe = i === 0 ? 0 : interpolate(frame, [start, start + 20], [100, 0], { ...clamp, easing: Easing.inOut(Easing.cubic) });
+        const scale = interpolate(frame, [start, start + each + 20], [1.0, 1.06], clamp);
+        const tag = interpolate(frame, [start + 8, start + 22], [0, 1], clamp);
+        const src = s.seq
+          ? `seq/${s.seq}/${String(Math.min(Math.max(0, Math.round(local * CLIP_RATE)), data.n - 1)).padStart(3, "0")}.jpg`
+          : s.still!;
+        return (
+          <AbsoluteFill key={s.name} style={{ clipPath: `inset(0 0 0 ${wipe}%)` }}>
+            <AbsoluteFill style={{ transform: `scale(${scale})` }}>
+              <Img src={staticFile(src)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.06) saturate(1.1)" }} />
+              <Sequence from={Math.round(start)} layout="none">
+                {data.tracks.map((t, j) => (
+                  <TrackBox key={j} track={t} n={data.n} at={12 + j * 4} />
+                ))}
+              </Sequence>
+            </AbsoluteFill>
+            <div
+              style={{
+                ...glass,
+                position: "absolute",
+                right: 84,
+                top: 136,
+                padding: "12px 30px",
+                fontSize: 46,
+                fontWeight: 800,
+                opacity: tag,
+                transform: `translateX(${(1 - tag) * 40}px)`,
+              }}
+            >
+              <span style={{ color: sections[sec].accent, marginRight: 16 }}>
+                {i + 1}/{DETECT_SCENES.length}
+              </span>
+              {s.name}
             </div>
           </AbsoluteFill>
         );
@@ -237,11 +327,16 @@ const cuts: CutDef[] = [
   {
     id: "2c",
     sec: 2,
-    frames: 480,
+    frames: 960,
     el: (d) => (
       <>
-        <Sites dur={d} sec={2} detect />
-        <Caption sec={2} dur={d} note="감지 표시는 후보 모델 추론 결과" lines={[{ text: "어느 현장이든 알아봅니다" }]} />
+        <DetectScenes dur={d} sec={2} />
+        <Caption
+          sec={2}
+          dur={d}
+          note="감지 박스는 후보 모델 추론 결과 · '안전모 미착용' '구역 침범' 이름표는 연출"
+          lines={[{ text: "무엇이 위험한지 알아봅니다" }]}
+        />
       </>
     ),
   },
