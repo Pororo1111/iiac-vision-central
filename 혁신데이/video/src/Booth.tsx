@@ -97,7 +97,8 @@ const Sites: React.FC<{ dur: number; sec: number; detect?: boolean }> = ({ dur, 
 // 1~4는 ajh에서 만든 클립(seq/v2c_N, 30fps 91장), 5는 정지 이미지. 감지 박스는 tools/v2c_boxes.py 추론 결과.
 const DETECT_SCENES = [
   { seq: "v2c_1", name: "수하물 수취대 정비" },
-  { seq: "v2c_2", name: "면세점 앞 바닥 보수" },
+  // 2는 여객이 구역으로 다가오는 장면이라 AIoT 4개가 처음부터 빨간불(seq/v2c_2_red, tools/cone_alarm.py). 박스 좌표는 장면 번호로 찾으므로 그대로 쓴다.
+  { seq: "v2c_2_red", name: "면세점 앞 바닥 보수" },
   { seq: "v2c_3", name: "출국장 안내판 고소 작업" },
   { seq: "v2c_4", name: "혼잡한 입국장" },
   { still: "stills/v2c_5.jpg", name: "심야 탑승구" },
