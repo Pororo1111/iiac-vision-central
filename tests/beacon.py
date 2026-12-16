@@ -190,6 +190,31 @@ class Beacon(unittest.TestCase):
         second = self.event('INTRUSION_START')
         self.assertEqual(self.causes(), [second])
 
+    def test_pause(self):
+        sql("UPDATE beacon_state SET paused_until=NULL,paused_by=NULL WHERE id=1")
+        self.addCleanup(lambda: sql("UPDATE beacon_state SET paused_until=NULL,paused_by=NULL WHERE id=1"))
+        event = self.event('INTRUSION_START')
+        self.assertEqual(self.admin.call('POST', '/beacon/pause', {'minutes': 5})[0], 403)  # CSRF 없음
+        self.assertEqual(self.admin.call('POST', '/beacon/pause', {'minutes': 0}, self.admin.csrf())[0], 400)
+        code, view = self.admin.call('POST', '/beacon/pause', {'minutes': 5}, self.admin.csrf())
+        self.assertEqual(code, 200)
+        self.assertTrue(view['paused'])
+        self.assertIsNotNone(view['pausedUntil'])
+        # 원인은 보여 주되 세 색 모두 끈다
+        self.assertIn(event, [c['eventId'] for c in view['causes']])
+        self.assertEqual((view['on'], view['yellow'], view['green']), (False, False, False))
+        code, desired = internal({'state': 'OFF', 'yellow': 'OFF', 'green': 'OFF', 'connected': True, 'enabled': True})
+        self.assertEqual((desired['on'], desired['yellow'], desired['green'], desired['paused']), (False, False, False, True))
+        # 시각이 지나면 자동으로 원래 규칙
+        sql("UPDATE beacon_state SET paused_until=now()-interval '1 second' WHERE id=1")
+        view = self.admin.call('GET', '/beacon')[1]
+        self.assertFalse(view['paused'])
+        self.assertTrue(view['on'])
+        # 해제
+        self.admin.call('POST', '/beacon/pause', {'minutes': 10}, self.admin.csrf())
+        code, view = self.admin.call('POST', '/beacon/resume', None, self.admin.csrf())
+        self.assertEqual((code, view['paused'], view['on']), (200, False, True))
+
     def test_thumbnail(self):
         at = datetime.now(timezone.utc) - timedelta(seconds=5)
         start = self.event('INTRUSION_START', at=at)
@@ -344,6 +369,10 @@ class Beacon(unittest.TestCase):
         # 라이다 노랑이 함께 있으면 노랑을 유지한다
         self.heartbeat('RUNNING', light={'color': 'YELLOW', 'sources': [cam, self.lidar(1, 'YELLOW')]})
         self.assertEqual([g['color'] for g in self.mine(self.view())], ['YELLOW'])
+        # 라이다 판정 불가(스마트콘 미연결)만으로 온 노랑도 초록(2026-12-16)
+        dead = {'type': 'LIDAR', 'id': '4', 'state': 'UNKNOWN', 'color': 'YELLOW'}
+        self.heartbeat('RUNNING', light={'color': 'YELLOW', 'sources': [dead, cam, self.lidar(2, 'GREEN')]})
+        self.assertEqual([g['color'] for g in self.mine(self.view())], ['GREEN'])
 
     def test_worker_sync(self):
         report = {'state': 'OFF', 'connected': True, 'enabled': True, 'port': '/dev/verify'}

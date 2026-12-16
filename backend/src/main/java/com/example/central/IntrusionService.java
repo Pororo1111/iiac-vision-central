@@ -153,11 +153,14 @@ public class IntrusionService {
       List<Models.SignalSource> sources,OffsetDateTime since,OffsetDateTime reportedAt,boolean silenced) {}
   /**
    * 한 번에 한 색만 켠다(빨강 > 노랑 > 초록). on: 빨강(열린 비작업자 침입 또는 장치 색 RED, 관리자 끄기 반영). yellow: 장치 색 YELLOW
-   * (라이다 stage 1·2, 라이다 판정 불가 등, 판정 불가 카메라 소스만으로 온 노랑은 뺀다). green: 빨강·노랑이 아니면 항상(기본 색, 2026-12-01).
+   * (라이다 stage 1·2 등, 판정 불가 카메라·라이다 소스만으로 온 노랑은 뺀다). green: 빨강·노랑이 아니면 항상(기본 색, 2026-12-01).
    * 감시 중인 장치가 없거나 관리자가 끈 원인이 남아 있을 때도 초록이다. unknown: signalLight를 보내지 않는 장치의 판정 불가 카메라(표시만).
    */
   public record Desired(boolean on,boolean yellow,boolean green,int watching,boolean unknown,List<Cause> causes,
-      List<SignalView> signals,String yellowReason) {}
+      List<SignalView> signals,String yellowReason,boolean paused) {}
+
+  /** 관리자 일시정지(V46) 중이면 세 색을 모두 끈다. 원인 계산은 그대로 해 화면에 보여 준다. */
+  static boolean paused(OffsetDateTime now,State s) { return s.pausedUntil()!=null && s.pausedUntil().isAfter(now); }
 
   static int rank(String color) { return switch(color) { case "RED"->2; case "YELLOW"->1; default->0; }; }
 
@@ -173,6 +176,8 @@ public class IntrusionService {
   static final String FALL_IN_ZONE="FALL_IN_ZONE";
 
   boolean ignored(Models.SignalSource src) {
+    // 라이다 판정 불가(스마트콘 미연결)도 노랑으로 보지 않는다(2026-12-16 사용자 결정: 미연결이면 초록)
+    if("LIDAR".equals(src.type())) return "UNKNOWN".equals(src.state());
     return "INTRUSION".equals(src.type()) && (excluded(src.id()) || "UNKNOWN".equals(src.state()));
   }
 
@@ -256,7 +261,8 @@ public class IntrusionService {
     boolean yellow=!on && yellowReason!=null;
     int watching=db.watching(since);
     boolean green=!on && !yellow;
-    return new Desired(on,yellow,green,watching,!unknowns.isEmpty(),causes,signals,yellow?yellowReason:null);
+    if(paused(now,s)) return new Desired(false,false,false,watching,!unknowns.isEmpty(),causes,signals,yellow?yellowReason:null,true);
+    return new Desired(on,yellow,green,watching,!unknowns.isEmpty(),causes,signals,yellow?yellowReason:null,false);
   }
 
   /** heartbeat signalLight 저장(V44). 빈 reason은 null로 정규화하고 색·사유 변화 시 로그를 남긴다. */
@@ -280,6 +286,10 @@ public class IntrusionService {
     Previous previous=db.report(r.state(),r.yellow(),r.green(),r.connected(),r.enabled(),cut(r.port(),200),cut(r.error(),500));
     var desired=desired(now,db.state());
     boolean custom=r.reason()!=null && !r.reason().isBlank();
+    var st=db.state();
+    if(!custom && desired.paused()) r=new Report(r.state(),r.yellow(),r.green(),r.connected(),r.enabled(),r.port(),r.error(),
+        "일시정지("+st.pausedBy()+", "+st.pausedUntil().atZoneSameInstant(java.time.ZoneId.of("Asia/Seoul")).toLocalTime().withNano(0)+"까지)");
+    custom=r.reason()!=null && !r.reason().isBlank();
     if(!r.state().equals(previous.state()) && !"UNKNOWN".equals(r.state())) {
       Cause c=desired.causes().isEmpty()?null:desired.causes().get(0);
       boolean on="ON".equals(r.state());
@@ -314,7 +324,7 @@ public class IntrusionService {
   public record View(boolean on,boolean yellow,boolean green,int watching,boolean unknown,String state,String yellowState,String greenState,
       boolean connected,boolean enabled,boolean workerAlive,String port,String lastError,OffsetDateTime reportedAt,
       OffsetDateTime silencedAt,String silencedBy,List<Cause> causes,String yellowReason,List<SignalView> signals,List<Log> recent,
-      long maxHoldSeconds) {}
+      long maxHoldSeconds,boolean paused,OffsetDateTime pausedUntil,String pausedBy) {}
 
   public View view() {
     var now=OffsetDateTime.now();
@@ -323,7 +333,21 @@ public class IntrusionService {
     boolean alive=s.reportedAt()!=null && s.reportedAt().isAfter(now.minus(WORKER_ALIVE));
     return new View(d.on(),d.yellow(),d.green(),d.watching(),d.unknown(),alive?s.state():"UNKNOWN",alive?s.yellowState():"UNKNOWN",
         alive?s.greenState():"UNKNOWN",alive && s.connected(),s.enabled(),alive,s.port(),s.lastError(),s.reportedAt(),s.silencedAt(),
-        s.silencedBy(),d.causes(),d.yellowReason(),d.signals(),db.logs(10),maxHold.toSeconds());
+        s.silencedBy(),d.causes(),d.yellowReason(),d.signals(),db.logs(10),maxHold.toSeconds(),d.paused(),
+        d.paused()?s.pausedUntil():null,d.paused()?s.pausedBy():null);
+  }
+
+  /** 일시정지: minutes분 동안 모두 끈다. 다시 부르면 지금부터 새로 계산한다. */
+  public View pause(String admin,int minutes) {
+    db.pause(OffsetDateTime.now().plusMinutes(minutes),admin);
+    log.info("경광등 일시정지 {}분 ({})",minutes,admin);
+    return view();
+  }
+
+  public View resume(String admin) {
+    db.pause(null,null);
+    log.info("경광등 일시정지 해제 ({})",admin);
+    return view();
   }
 
   public View silence(String admin) {

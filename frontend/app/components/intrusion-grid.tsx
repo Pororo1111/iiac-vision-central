@@ -48,6 +48,9 @@ type Beacon = {
   yellowReason: string | null;
   signals: Signal[];
   maxHoldSeconds: number;
+  paused: boolean;
+  pausedUntil: string | null;
+  pausedBy: string | null;
 };
 
 function redLabel(cause: BeaconCause | undefined) {
@@ -60,13 +63,10 @@ function redLabel(cause: BeaconCause | undefined) {
 }
 
 /** 라이다 소스 요약: "노드 2 · stage 1 · 0.42m · 135°" */
-function lidarText(s: SignalSource) {
-  const parts = [`라이다 ${s.id}`];
-  if (s.stage) parts.push(`stage ${s.stage}`);
-  else parts.push(s.state === "UNKNOWN" ? "신호 끊김" : "감지 없음");
-  if (s.stage && s.distanceMm != null) parts.push(`${(s.distanceMm / 1000).toFixed(2)}m`);
-  if (s.stage && s.directionDeg != null) parts.push(`${s.directionDeg}°`);
-  return parts.join(" · ");
+function lidarChip(s: SignalSource) {
+  if (s.stage) return { tone: s.stage <= 1 ? "danger" : s.stage === 2 ? "warn" : "ok",
+    text: `라이다 ${s.id} · ${s.distanceMm != null ? `${(s.distanceMm / 1000).toFixed(1)}m` : `stage ${s.stage}`}` };
+  return s.state === "UNKNOWN" ? { tone: "off", text: `라이다 ${s.id} 끊김` } : { tone: "ok", text: `라이다 ${s.id}` };
 }
 
 const PAGE = 24;
@@ -106,7 +106,7 @@ export function BeaconBar({ onUnauthorized }: { onUnauthorized: () => void }) {
         if (active && e instanceof ApiError && e.status === 401) onUnauthorized();
         else if (active) setError("경광등 상태를 받지 못했습니다.");
       } finally {
-        if (active) timer = setTimeout(load, 2000);
+        if (active) timer = setTimeout(load, 500);
       }
     }
     void load();
@@ -119,6 +119,18 @@ export function BeaconBar({ onUnauthorized }: { onUnauthorized: () => void }) {
     catch { setError("경광등을 끄지 못했습니다."); }
     finally { setBusy(false); }
   }
+  async function pause(minutes: number) {
+    setBusy(true);
+    try { setBeacon(await csrfJson<Beacon>("/beacon/pause", { minutes })); }
+    catch { setError("경광등을 일시정지하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
+  async function resume() {
+    setBusy(true);
+    try { setBeacon(await csrfJson<Beacon>("/beacon/resume")); }
+    catch { setError("일시정지를 해제하지 못했습니다."); }
+    finally { setBusy(false); }
+  }
   if (!beacon) return error ? <p className="error">{error}</p> : null;
   const red = beacon.state === "ON";
   const yellow = beacon.yellowState === "ON";
@@ -129,6 +141,7 @@ export function BeaconBar({ onUnauthorized }: { onUnauthorized: () => void }) {
     : !beacon.connected ? (beacon.lastError || "경광등 보드 연결 끊김") : "";
   const cause = beacon.causes[0];
   const title = problem ? "경광등 확인 필요"
+    : beacon.paused ? `일시정지 · ${clock(beacon.pausedUntil!)}까지`
     : red ? `빨강 · ${redLabel(cause)}`
     : yellow ? "노랑 · 주의"
     : green ? (beacon.watching === 0 ? "초록 · 감시 중인 장치 없음" : "초록 · 정상 감시 중")
@@ -136,18 +149,18 @@ export function BeaconBar({ onUnauthorized }: { onUnauthorized: () => void }) {
     : beacon.yellow ? "노랑 켜는 중…"
     : beacon.watching === 0 ? "꺼짐 · 감시 중인 장치 없음"
     : "꺼짐 · 침입·주의 진행 중(관리자가 끔)";
-  const detail = cause
+  const detail = beacon.paused
+    ? `${beacon.pausedBy ?? "관리자"}가 일시정지했습니다. 이 시각이 지나면 자동으로 다시 켜집니다${beacon.on ? ` · 지금 원인: 빨강(${redLabel(cause)})` : beacon.yellow ? " · 지금 원인: 노랑" : ""}`
+    : cause
     ? `${cause.deviceName}${cause.cameraId ? ` / ${cause.kind === "LIDAR" ? `라이다 ${cause.cameraId}` : cause.cameraId}` : ""} · ${clock(cause.occurredAt)}부터${beacon.causes.length > 1 ? ` 외 ${beacon.causes.length - 1}곳` : ""}${cause.eventId ? ` · 종료 신호가 없으면 ${Math.round(beacon.maxHoldSeconds / 60)}분 뒤 꺼집니다` : ""}`
     : problem || (beacon.yellow && beacon.yellowReason
       ? `${beacon.yellowReason} · 라이다 1m 이내 접근이나 판정할 수 없는 장치가 있으면 노랑입니다`
-      : (green || beacon.green) && beacon.watching > 0
-      ? `감시 중인 장치 ${beacon.watching}대 · 비작업자 침입은 빨강, 라이다 1m 이내 접근은 노랑으로 바뀝니다`
       : green || beacon.green
-      ? "기본 초록입니다. 감시가 멈췄거나 장치가 오프라인이라 침입·접근을 판정하지 않습니다"
+      ? ""
       : beacon.watching === 0 ? "감시가 멈췄거나 장치가 오프라인이라 상태를 확인할 수 없어 모두 끕니다"
       : "새 침입·주의 신호가 들어오면 다시 켜집니다");
   return (
-    <section className={`beacon-bar ${red ? "red" : yellow ? "yellow" : green ? "green" : ""} ${problem ? "problem" : ""}`} aria-live="polite">
+    <section className={`beacon-bar ${beacon.paused ? "paused" : ""} ${red ? "red" : yellow ? "yellow" : green ? "green" : ""} ${problem ? "problem" : ""}`} aria-live="polite">
       <span className="beacon-lamps" aria-hidden="true">
         <span className={`beacon-lamp red ${red ? "lit" : ""}`} />
         <span className={`beacon-lamp yellow ${yellow ? "lit" : ""}`} />
@@ -155,13 +168,25 @@ export function BeaconBar({ onUnauthorized }: { onUnauthorized: () => void }) {
       </span>
       <div className="beacon-text">
         <strong>경광등 {title}</strong>
-        <span>{detail}</span>
-        {lidars.length > 0 && <span className="beacon-lidar">{lidars.map(lidarText).join("  /  ")}</span>}
+        {detail && <span>{detail}</span>}
+        <span className="beacon-chips">
+          <span className={`beacon-chip ${beacon.watching > 0 ? "ok" : "off"}`}>
+            {beacon.watching > 0 ? `감시 ${beacon.watching}대` : "감시 장치 없음"}
+          </span>
+          {lidars.map((s) => { const c = lidarChip(s); return <span key={s.id} className={`beacon-chip ${c.tone}`}>{c.text}</span>; })}
+        </span>
         {error && <span className="warn-text">{error}</span>}
       </div>
       {(beacon.on || red || beacon.yellow || yellow) && (
         <button className="beacon-off" onClick={() => void silence()} disabled={busy}>끄기</button>
       )}
+      {beacon.paused
+        ? <button className="beacon-off" onClick={() => void resume()} disabled={busy}>일시정지 해제</button>
+        : <select className="beacon-pause" value="" disabled={busy} aria-label="경광등 일시정지"
+            onChange={(e) => e.target.value && void pause(Number(e.target.value))}>
+            <option value="">일시정지</option>
+            {[5, 10, 30, 60, 120].map((m) => <option key={m} value={m}>{m < 60 ? `${m}분` : `${m / 60}시간`}</option>)}
+          </select>}
     </section>
   );
 }

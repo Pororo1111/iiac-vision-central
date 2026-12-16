@@ -1420,9 +1420,15 @@ tr.row-focus td { background: #eef8f6; }
 .beacon-bar.red { border-color: #e0352b; background: #fff1f0; }.beacon-bar.red strong { color: #b8261d; }
 .beacon-bar.green { border-color: #9fd8b5; background: #f1faf4; }.beacon-bar.green strong { color: #157a40; }
 .beacon-bar.yellow { border-color: #f2b705; background: #fff9e6; }.beacon-bar.yellow strong { color: #8a6500; }
-.beacon-text .beacon-lidar { font-size: 12px; }
+.beacon-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.beacon-text .beacon-chip { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid #d5dde0; background: white; color: #5b6b70; }
+.beacon-text .beacon-chip.ok { border-color: #9fd8b5; color: #157a40; background: #f1faf4; }
+.beacon-text .beacon-chip.warn { border-color: #f2d27a; color: #8a6400; background: #fff8e1; }
+.beacon-text .beacon-chip.danger { border-color: #f0a29c; color: #b8261d; background: #fff1f0; }
+.beacon-text .beacon-chip.off { color: #8a979b; background: #f4f6f7; }
 .beacon-bar.problem { border-color: #e8c59a; background: #fff8ef; }
 .beacon-off { margin-left: auto; flex: none; font-weight: 700; }
+.beacon-pause { margin-left: auto; flex: none; }.beacon-off + .beacon-pause, .beacon-off + .beacon-off { margin-left: 0; }
 @keyframes beacon-blink { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .beacon-lamp.red.lit { animation: none; } }
 
@@ -1443,3 +1449,4 @@ tr.row-focus td { background: #eef8f6; }
 .intrusion-meta strong { font-size: 14px; color: var(--ink); }.intrusion-meta > span:not(.subline) { color: var(--ink); overflow-wrap: anywhere; }
 .filters .intrusion-check { display: flex; flex: none; align-items: center; gap: 8px; height: 36px; font-size: 11px; white-space: nowrap; }
 .filters .intrusion-check input { width: auto; height: auto; }
+.beacon-bar.paused { border-style: dashed; background: #f4f6f7; }

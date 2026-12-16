@@ -46,7 +46,7 @@ ENABLED = ENV.get('BEACON_ENABLED', '0') == '1'
 PORT = ENV.get('BEACON_PORT', '')
 SERIAL_NO = ENV.get('BEACON_SERIAL', '')  # 경광등 보드 USB 일련번호(선택)
 PICO_VID = 0x2E8A    # Raspberry Pi(Pico 계열 MicroPython 보드) USB 제조사 ID
-INTERVAL = 0.5       # 보고·적용 주기(초)
+INTERVAL = 0.1       # 보고·적용 주기(초), 2026-12-16 0.5→0.1
 VERIFY = 2.0         # STATUS 재확인 주기(초)
 MIN_ON = float(ENV.get('BEACON_MIN_ON_SECONDS', '3'))  # 빨강 최소 켜짐(초)
 COLORS = ('RED', 'YELLOW', 'GREEN')

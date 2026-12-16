@@ -57,8 +57,8 @@ public interface IntrusionMapper {
 
   /** state는 빨강, greenState는 초록(V42), yellowState는 노랑(V44)의 실제 상태. */
   record State(String state,String yellowState,String greenState,boolean connected,boolean enabled,String port,String lastError,
-      OffsetDateTime reportedAt,OffsetDateTime silencedAt,String silencedBy) {}
-  @Select("SELECT state,yellow_state,green_state,connected,enabled,port,last_error,reported_at,silenced_at,silenced_by FROM beacon_state WHERE id=1")
+      OffsetDateTime reportedAt,OffsetDateTime silencedAt,String silencedBy,OffsetDateTime pausedUntil,String pausedBy) {}
+  @Select("SELECT state,yellow_state,green_state,connected,enabled,port,last_error,reported_at,silenced_at,silenced_by,paused_until,paused_by FROM beacon_state WHERE id=1")
   State state();
 
   /** 보고를 저장하고 이전 색별 상태를 돌려준다(변화 기록용). */
@@ -82,6 +82,10 @@ public interface IntrusionMapper {
 
   @Update("UPDATE beacon_state SET silenced_at=now(),silenced_by=#{admin} WHERE id=1")
   void silence(String admin);
+
+  /** 일시정지(V46). until이 null이면 해제. */
+  @Update("UPDATE beacon_state SET paused_until=#{until},paused_by=#{admin} WHERE id=1")
+  void pause(OffsetDateTime until,String admin);
 
   // ── heartbeat 카메라별 현재 침입 상태(V43) ─────────────────
   @Update("UPDATE devices SET intrusion_states_at=now() WHERE device_id=#{deviceId}")

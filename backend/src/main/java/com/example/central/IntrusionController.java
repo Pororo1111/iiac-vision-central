@@ -40,6 +40,15 @@ public class IntrusionController {
   @PostMapping("/api/beacon/silence")
   public View silence(Principal p) { return service.silence(p.getName()); }
 
+  public record PauseBody(@NotNull @Min(1) @Max(480) Integer minutes) {}
+
+  /** 경광등 일시정지(V46): minutes분 동안 세 색을 모두 끄고, 지나면 자동으로 다시 켠다. */
+  @PostMapping("/api/beacon/pause")
+  public View pause(@Valid @RequestBody PauseBody b,Principal p) { return service.pause(p.getName(),b.minutes()); }
+
+  @PostMapping("/api/beacon/resume")
+  public View resume(Principal p) { return service.resume(p.getName()); }
+
   /** state: 빨강, yellow: 노랑, green: 초록(생략하면 UNKNOWN). */
   public record SyncBody(@NotBlank @Pattern(regexp="ON|OFF|UNKNOWN") String state,
       @Pattern(regexp="ON|OFF|UNKNOWN") String yellow,@Pattern(regexp="ON|OFF|UNKNOWN") String green,boolean connected,boolean enabled,
